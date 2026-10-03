@@ -63,6 +63,7 @@ type model struct {
 	detailsScroll       int
 	detailsCache        *detailRenderCache
 	reloadSelection     string
+	reloadDetailsScroll int
 	feedback            string
 	searching           bool
 	searchInput         string
@@ -133,6 +134,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.pendingG = key == "g"
 		switch key {
+		case "d":
+			m.scrollDetails(1)
+		case "u":
+			m.scrollDetails(-1)
 		case "j":
 			m.selectRow(m.selected + 1)
 		case "k":
@@ -148,6 +153,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "r":
 			if !m.loading {
 				m.reloadSelection = m.selectedID()
+				m.reloadDetailsScroll = m.detailsScroll
 				m.loading, m.err, m.issues, m.rows = true, nil, nil, nil
 				m.selected, m.scroll, m.detailsScroll = 0, 0, 0
 				m.feedback = ""
@@ -170,6 +176,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.WindowSizeMsg:
 		m.width, m.height = max(1, msg.Width), max(1, msg.Height)
 		m.ensureSelectedVisible()
+		m.clampDetailsScroll()
 	case loadedMsg:
 		m.loading, m.issues, m.err = false, msg.issues, msg.err
 		m.rows = buildTree(msg.issues)
@@ -177,10 +184,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		for i := range m.rows {
 			if m.reloadSelection != "" && m.rows[i].Issue.ID == m.reloadSelection {
 				m.selected = i
+				m.detailsScroll = m.reloadDetailsScroll
 				break
 			}
 		}
-		m.reloadSelection = ""
+		m.reloadSelection, m.reloadDetailsScroll = "", 0
+		m.clampDetailsScroll()
 		if m.searching {
 			m.searchOrigin = m.selected
 			m.searchOriginScroll, m.searchOriginDetails = m.scroll, m.detailsScroll
@@ -304,6 +313,7 @@ func (m *model) updateSearch(msg tea.KeyMsg) {
 		m.selectRow(m.searchOrigin)
 		m.scroll = m.searchOriginScroll
 		m.detailsScroll = m.searchOriginDetails
+		m.clampDetailsScroll()
 		m.ensureSelectedVisible()
 	case "enter":
 		m.searchQuery = m.searchInput
@@ -365,6 +375,25 @@ func (m *model) nextMatch(direction int) {
 	} else {
 		m.selectRow(last)
 		m.feedback = "Search wrapped to bottom."
+	}
+}
+
+// Details navigation leaves issue selection and the Issues viewport untouched.
+// Hidden Details retain their position until a wider layout can clamp it.
+func (m *model) scrollDetails(direction int) {
+	_, details := m.panelLayout()
+	if details.width == 0 || details.rows == 0 || m.loading || m.selectedIssue() == nil {
+		return
+	}
+	limit := max(0, len(m.detailContent(details.contentWidth()))-details.rows)
+	m.detailsScroll = min(max(0, m.detailsScroll), limit)
+	m.detailsScroll = min(max(0, m.detailsScroll+direction*max(1, details.rows/2)), limit)
+}
+
+func (m *model) clampDetailsScroll() {
+	_, details := m.panelLayout()
+	if details.width > 0 && details.rows > 0 {
+		m.detailsScroll = min(max(0, m.detailsScroll), max(0, len(m.detailContent(details.contentWidth()))-details.rows))
 	}
 }
 

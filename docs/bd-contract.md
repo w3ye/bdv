@@ -110,7 +110,12 @@ and priority above the complete `description`. It renders Markdown through
 Glamour at the available panel width, reflows on resize, and shows a clear
 empty-description message. Issue text cannot inject terminal controls; very
 narrow panels fall back to wrapped plain Markdown. The wrapped lines remain
-available for independent Details scrolling.
+available for independent Details scrolling. In normal mode d/u move by half
+the visible Details height without changing issue selection; the Details title
+shows visible line range and total when content overflows. Scrolling stops at
+the last full viewport, clamps after resize or refresh, resets on a new issue,
+and preserves position for the same issue on reload. Compact widths hide
+Details without discarding its scroll position, which is clamped when widened.
 
 ### List: edge records
 

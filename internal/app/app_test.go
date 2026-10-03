@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"runtime"
@@ -443,6 +444,102 @@ func TestHoverHitTestingAndResizeVisibility(t *testing.T) {
 	}
 }
 
+func TestDetailsViewportNavigationAndRefresh(t *testing.T) {
+	description := strings.Repeat("A paragraph of Markdown with **bold** text and enough content to wrap.\n\n", 35)
+	issues := []beads.Issue{
+		{ID: "a", Title: "Long", Description: description},
+		{ID: "b", Title: "Other", Description: description},
+	}
+	m := navigationModel(issues)
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 90, Height: 14})
+	m = updated.(model)
+	_, details := m.panelLayout()
+	limit := len(m.detailContent(details.contentWidth())) - details.rows
+	if limit <= details.rows {
+		t.Fatalf("Markdown did not overflow: limit=%d height=%d", limit, details.rows)
+	}
+	initial := m.selectedID()
+	m = navigate(m, "d")
+	want := max(1, details.rows/2)
+	if m.detailsScroll != want || m.selectedID() != initial || m.scroll != 0 {
+		t.Fatalf("d changed selection or moved wrong distance: offset=%d want=%d issue=%s", m.detailsScroll, want, m.selectedID())
+	}
+	if !strings.Contains(ansi.Strip(m.View()), fmt.Sprintf("Details %d-%d/%d", want+1, want+details.rows, limit+details.rows)) {
+		t.Fatalf("Details does not show viewport position: %s", m.View())
+	}
+	for range 200 {
+		m = navigate(m, "d")
+	}
+	if m.detailsScroll != limit {
+		t.Fatalf("d crossed last full viewport: %d want %d", m.detailsScroll, limit)
+	}
+	m = navigate(m, "d")
+	if m.detailsScroll != limit {
+		t.Fatalf("repeated d crossed boundary: %d", m.detailsScroll)
+	}
+	m = navigate(m, "u")
+	if m.detailsScroll != limit-want {
+		t.Fatalf("u moved %d lines, want %d", limit-m.detailsScroll, want)
+	}
+	// Reload keeps the selected issue's identity and position across row reorder.
+	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	if cmd == nil {
+		t.Fatal("reload did not start")
+	}
+	m = updated.(model)
+	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{issues[1], issues[0]}})
+	m = updated.(model)
+	if m.selectedID() != initial || m.detailsScroll != limit-want {
+		t.Fatalf("same-issue refresh lost position: issue=%s offset=%d", m.selectedID(), m.detailsScroll)
+	}
+	shortened := []beads.Issue{{ID: "a", Description: "Short."}, issues[1]}
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	m = updated.(model)
+	updated, _ = m.Update(loadedMsg{issues: shortened})
+	m = updated.(model)
+	if m.detailsScroll != 0 || m.selectedID() != "a" {
+		t.Fatalf("shorter refreshed issue did not clamp: offset=%d issue=%s", m.detailsScroll, m.selectedID())
+	}
+	m = navigate(m, "j")
+	if m.selectedID() != "b" || m.detailsScroll != 0 {
+		t.Fatalf("new selection did not reset offset: %s offset=%d", m.selectedID(), m.detailsScroll)
+	}
+}
+
+func TestDetailsViewportResizeAndCompactLayout(t *testing.T) {
+	m := navigationModel([]beads.Issue{{ID: "a", Description: strings.Repeat("**Markdown** wraps to several lines in narrow columns.\n\n", 30)}})
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 90, Height: 12})
+	m = updated.(model)
+	for range 100 {
+		m = navigate(m, "d")
+	}
+	offset := m.detailsScroll
+	updated, _ = m.Update(tea.WindowSizeMsg{Width: 35, Height: 12})
+	m = updated.(model)
+	m = navigate(m, "u") // Details is absent: keys do not disturb latent offset.
+	if m.detailsScroll != offset || m.selectedID() != "a" {
+		t.Fatalf("compact layout altered hidden details: offset=%d want %d", m.detailsScroll, offset)
+	}
+	updated, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 24})
+	m = updated.(model)
+	_, details := m.panelLayout()
+	want := min(offset, max(0, len(m.detailContent(details.contentWidth()))-details.rows))
+	if m.detailsScroll != want {
+		t.Fatalf("widened viewport did not clamp: offset=%d want %d", m.detailsScroll, want)
+	}
+	updated, _ = m.Update(tea.WindowSizeMsg{Width: 100, Height: 150})
+	m = updated.(model)
+	if m.detailsScroll != 0 {
+		t.Fatalf("expanded viewport retained invalid offset: %d", m.detailsScroll)
+	}
+	for range 100 {
+		m = navigate(m, "u")
+	}
+	if m.detailsScroll != 0 {
+		t.Fatalf("u crossed first viewport: %d", m.detailsScroll)
+	}
+}
+
 type navigationProgram struct {
 	model
 	loaded chan struct{}
@@ -470,7 +567,7 @@ func TestProgramKeyboardInteraction(t *testing.T) {
 	keys := make(chan string, 1)
 	program := tea.NewProgram(navigationProgram{
 		model: newModel(context.Background(), loaderFunc(func(context.Context) ([]beads.Issue, error) {
-			return []beads.Issue{{ID: "parent"}, {ID: "child", Parent: "parent"}}, nil
+			return []beads.Issue{{ID: "parent", Description: strings.Repeat("Markdown **line** to scroll.\n\n", 35)}, {ID: "child", Parent: "parent"}}, nil
 		})),
 		loaded: ready,
 		keys:   keys,
@@ -484,7 +581,7 @@ func TestProgramKeyboardInteraction(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("interactive program did not load")
 	}
-	for _, key := range []byte("G@Gggq") {
+	for _, key := range []byte("G@Gggdudq") {
 		if _, err := writer.Write([]byte{key}); err != nil {
 			t.Fatal(err)
 		}
@@ -499,8 +596,8 @@ func TestProgramKeyboardInteraction(t *testing.T) {
 	}
 	select {
 	case result := <-done:
-		if got := result.(navigationProgram).selectedID(); got != "parent" {
-			t.Fatalf("real keyboard input ended on %s, want parent", got)
+		if got := result.(navigationProgram); got.selectedID() != "parent" || got.detailsScroll == 0 {
+			t.Fatalf("real keyboard input ended on issue=%s details=%d, want parent with scrolled Details", got.selectedID(), got.detailsScroll)
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("interactive program did not process keys and quit")
@@ -515,7 +612,7 @@ func searchKey(m model, key tea.KeyMsg) model {
 func TestSearchPromptPreviewCommitAndCancel(t *testing.T) {
 	issues := []beads.Issue{
 		{ID: "a", Title: "Parent"},
-		{ID: "b", Parent: "a", Title: "Alpha"},
+		{ID: "b", Parent: "a", Title: "Alpha", Description: strings.Repeat("Markdown **description** with several lines.\n\n", 30)},
 		{ID: "c", Title: "Other"},
 		{ID: "d", Title: "alpha again"},
 	}

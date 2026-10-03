@@ -92,7 +92,13 @@ func (m model) renderPanels() string {
 	issueLines := renderPanel(issues, "Issues", m.issueLines(issues.rows, issues.contentWidth()))
 	var lines []string
 	if details.width > 0 {
-		detailLines := renderPanel(details, "Details", m.detailLines(details.rows, details.contentWidth()))
+		content := m.detailContent(details.contentWidth())
+		start := min(max(0, m.detailsScroll), max(0, len(content)-details.rows))
+		heading := "Details"
+		if len(content) > details.rows && details.rows > 0 {
+			heading = fmt.Sprintf("Details %d-%d/%d", start+1, min(start+details.rows, len(content)), len(content))
+		}
+		detailLines := renderPanel(details, heading, content[start:])
 		for i := range issueLines {
 			lines = append(lines, issueLines[i]+" "+detailLines[i])
 		}
@@ -100,7 +106,7 @@ func (m model) renderPanels() string {
 		lines = issueLines
 	}
 	if max(1, m.height) >= 3 {
-		footer := "NORMAL · / search · n/N matches · j/k move · gg/G first/last · @ parent · r reload · q quit"
+		footer := "NORMAL · j/k issues · d/u details · / search · n/N matches · gg/G first/last · @ parent · r reload · q quit"
 		if m.searching {
 			footer = "/" + printable(m.searchInput)
 			if m.searchInput != "" {
@@ -341,12 +347,6 @@ func samePriority(a, b *int) bool {
 		return a == b
 	}
 	return *a == *b
-}
-
-func (m model) detailLines(height, width int) []string {
-	lines := m.detailContent(width)
-	start := min(max(0, m.detailsScroll), max(0, len(lines)-height))
-	return lines[start:]
 }
 
 // Keep Markdown line structure while replacing arbitrary terminal controls.
