@@ -136,10 +136,12 @@ func TestCollapsedRefreshReparentSelectionAndScroll(t *testing.T) {
 	m.selectRow(2) // c
 	m.collapsed = map[string]map[string]bool{"": {"b": true}}
 	m.reconcileIssues(m.issues)
-	if m.selectedID() != "b" || m.visibleIssueStart() > m.selected {
-		t.Fatalf("hidden selection not reconciled to nearest ancestor: %q", m.selectedID())
+	if m.selectedID() != "c" || m.isCollapsed("b") || m.visibleIssueStart() > m.selected {
+		t.Fatalf("hidden selection was not revealed by ID: %q", m.selectedID())
 	}
-	m.selectRow(3) // e
+	m.selectRow(4) // e
+	m.collapsed[""]["b"] = true // user collapses b after moving selection away
+	m.reconcileIssues(m.issues)
 	m.reconcileIssues([]beads.Issue{
 		{ID: "f"}, {ID: "e"}, {ID: "d", Parent: "a"},
 		{ID: "c", Parent: "d"}, {ID: "b", Parent: "a"}, {ID: "a"},
@@ -187,6 +189,206 @@ func TestCollapsedScopesSurviveFocusAndRootRemoval(t *testing.T) {
 	m.reconcileIssues([]beads.Issue{{ID: "a"}, {ID: "c", Parent: "a"}, {ID: "d", Parent: "a"}, {ID: "e"}})
 	if m.focusRootID != "" || m.selectedID() != "a" || m.collapsed["b"] != nil {
 		t.Fatal("deleted focused root did not restore and prune scope")
+	}
+}
+
+func TestCollapsedSearchPreviewCancelAndMatchNavigation(t *testing.T) {
+	m := navigationModel([]beads.Issue{
+		{ID: "a", Title: "root"}, {ID: "b", Parent: "a", Title: "left"},
+		{ID: "c", Parent: "b", Title: "needle one"},
+		{ID: "d", Parent: "a", Title: "right"}, {ID: "e", Parent: "d", Title: "needle two"},
+		{ID: "f", Title: "other root"}, {ID: "g", Parent: "f", Title: "unrelated"},
+	})
+	m.width, m.height = 30, 7
+	m = navigate(m, "j") // b
+	m = navigate(m, "z")
+	m = navigate(m, "j") // d
+	m = navigate(m, "z")
+	m = navigate(m, "G") // g
+	m = navigate(m, "k") // f
+	m = navigate(m, "z")
+	m = navigate(navigate(m, "g"), "g") // a
+	m = navigate(m, "z")
+	if len(m.rows) != 2 {
+		t.Fatalf("initial projection = %d rows", len(m.rows))
+	}
+	m.detailsScroll = 2
+	m = navigate(m, "/")
+	for _, key := range "needle" {
+		m = navigate(m, string(key))
+	}
+	if m.selectedID() != "c" || m.isCollapsed("a") || m.isCollapsed("b") || !m.isCollapsed("d") || !m.isCollapsed("f") ||
+		m.searchMatchCount("needle") != 2 || m.selected < m.visibleIssueStart() || m.selected >= m.visibleIssueStart()+m.issueViewportHeight() {
+		t.Fatalf("search failed to reveal only matching path: selected=%q collapsed=%v rows=%v", m.selectedID(), m.collapsed[""], m.rows)
+	}
+	m = searchKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.selectedID() != "a" || m.detailsScroll != 2 || len(m.rows) != 2 || !m.isCollapsed("a") || !m.isCollapsed("b") || !m.isCollapsed("d") || !m.isCollapsed("f") {
+		t.Fatalf("cancel did not restore selection and collapse state: selected=%q collapsed=%v", m.selectedID(), m.collapsed[""])
+	}
+	m = navigate(m, "/")
+	for _, key := range "needle" {
+		m = navigate(m, string(key))
+	}
+	m = searchKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = navigate(m, "]")
+	if m.selectedID() != "e" || m.isCollapsed("d") || !m.isCollapsed("f") {
+		t.Fatalf("next hidden match did not reveal its path: %q %+v", m.selectedID(), m.collapsed[""])
+	}
+	m = navigate(m, "[")
+	if m.selectedID() != "c" {
+		t.Fatalf("previous match did not return to hidden descendant: %q", m.selectedID())
+	}
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 18, Height: 6})
+	m = updated.(model)
+	if m.selected < m.visibleIssueStart() || m.selected >= m.visibleIssueStart()+m.issueViewportHeight() {
+		t.Fatalf("narrow resize hid revealed match: row=%d scroll=%d", m.selected, m.scroll)
+	}
+	x, y, _, _ := m.issueViewport()
+	m = moveMouse(m, x, y) // hover must hit the newly projected visible row
+	if m.selectedID() != m.rows[m.visibleIssueStart()].Issue.ID {
+		t.Fatal("hover used the stale pre-reveal row geometry")
+	}
+}
+
+func TestCollapsedFocusedSearchWatchAndParentReveal(t *testing.T) {
+	m := navigationModel([]beads.Issue{
+		{ID: "a"}, {ID: "b", Parent: "a"},
+		{ID: "c", Parent: "b", Title: "needle"}, {ID: "d", Parent: "b"},
+		{ID: "e", Parent: "d", Title: "needle"}, {ID: "x", Parent: "a", Title: "needle outside"},
+	})
+	m = navigate(m, "j") // b
+	m = navigate(m, "f")
+	m.collapsed = map[string]map[string]bool{"": {"a": true}} // preserve unrelated full scope while focused
+	m = navigate(m, "z") // b collapsed only in focused scope
+	m = navigate(m, "/")
+	for _, key := range "outside" {
+		m = navigate(m, string(key))
+	}
+	if m.searchMatchCount("outside") != 0 || m.selectedID() != "b" {
+		t.Fatal("focused search leaked outside focused subtree")
+	}
+	m = searchKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m = navigate(m, "/")
+	for _, key := range "needle" {
+		m = navigate(m, string(key))
+	}
+	if m.selectedID() != "c" || m.isCollapsed("b") || m.searchMatchCount("needle") != 2 {
+		t.Fatalf("focused search failed to reveal descendant: selected=%q rows=%d", m.selectedID(), len(m.rows))
+	}
+	m = searchKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = navigate(m, "]") // e is inside d
+	if m.selectedID() != "e" {
+		t.Fatalf("focused repeat failed: %q", m.selectedID())
+	}
+	m = navigate(m, "r")
+	updated, _ := m.Update(loadedMsg{issues: []beads.Issue{
+		{ID: "a"}, {ID: "b", Parent: "a"}, {ID: "c", Parent: "b", Title: "needle"},
+		{ID: "d", Parent: "b"}, {ID: "e", Parent: "d", Title: "needle"},
+		{ID: "h", Parent: "b", Title: "needle new"}, {ID: "x", Parent: "a", Title: "needle outside"},
+	}, generation: m.watchGeneration})
+	m = updated.(model)
+	if m.selectedID() != "e" || m.focusRootID != "b" || m.searchMatchCount("needle") != 3 || !m.collapsed[""]["a"] {
+		t.Fatal("refresh lost selected ID, focus boundary or unrelated full-scope collapse")
+	}
+	m = navigate(m, "g")
+	m = navigate(m, "g")
+	m = navigate(m, "@") // the parent a remains visible although its descendants are collapsed
+	if m.focusRootID != "" || m.selectedID() != "a" || !m.isCollapsed("a") {
+		t.Fatalf("@ did not exit focused root into preserved full scope: %q focus=%q", m.selectedID(), m.focusRootID)
+	}
+}
+
+func TestCollapsedWatchReparentsSelectedIssueAndRefreshesSearchPreview(t *testing.T) {
+	issues := []beads.Issue{
+		{ID: "a"}, {ID: "b", Parent: "a"}, {ID: "c", Parent: "b", Title: "needle"},
+		{ID: "d", Parent: "a"}, {ID: "e", Parent: "d"}, {ID: "x", Title: "outside"},
+	}
+	m := navigationModel(issues)
+	m = navigate(m, "j") // b
+	m = navigate(m, "z")
+	m = navigate(m, "j") // d
+	m = navigate(m, "z")
+	m = navigate(m, "/")
+	for _, key := range "needle" {
+		m = navigate(m, string(key))
+	}
+	if m.selectedID() != "c" || m.isCollapsed("b") || !m.isCollapsed("d") {
+		t.Fatal("initial preview did not reveal only its ancestor")
+	}
+	m.startLoad() // watcher finishes while search owns the keyboard
+	updated, _ := m.Update(loadedMsg{issues: []beads.Issue{
+		{ID: "aa", Title: "inserted"}, {ID: "a"}, {ID: "b", Parent: "a"},
+		{ID: "c", Parent: "d", Title: "needle"}, {ID: "d", Parent: "a"},
+		{ID: "e", Parent: "d"}, {ID: "x", Title: "outside"},
+	}, generation: m.watchGeneration})
+	m = updated.(model)
+	if m.selectedID() != "c" || m.isCollapsed("d") || !m.collapsed[""]["b"] || m.searchMatchCount("needle") != 1 {
+		t.Fatalf("preview refresh did not follow reparent by ID: selected=%q collapsed=%v", m.selectedID(), m.collapsed[""])
+	}
+	m = searchKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.selectedID() != "d" || !m.isCollapsed("d") || !m.collapsed[""]["b"] {
+		t.Fatalf("cancel after refresh leaked preview expansion: selected=%q collapsed=%v", m.selectedID(), m.collapsed[""])
+	}
+	m = navigate(m, "/")
+	for _, key := range "needle" {
+		m = navigate(m, string(key))
+	}
+	m = searchKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = navigate(m, "@") // return to d before restoring its collapse
+	m = navigate(m, "z")
+	m = navigate(m, "r")
+	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{
+		{ID: "aa", Title: "inserted"}, {ID: "a"}, {ID: "b", Parent: "a"},
+		{ID: "c", Parent: "d", Title: "needle"}, {ID: "d", Parent: "a"},
+		{ID: "new", Parent: "b", Title: "needle created"}, {ID: "x", Title: "outside"},
+	}, generation: m.watchGeneration})
+	m = updated.(model)
+	if m.selectedID() != "d" || !m.isCollapsed("d") || !m.isCollapsed("b") || m.searchMatchCount("needle") != 2 {
+		t.Fatalf("external create/delete expanded branches or lost selection: selected=%q collapsed=%v", m.selectedID(), m.collapsed[""])
+	}
+	m = navigate(m, "]") // first match c under collapsed d
+	if m.selectedID() != "c" || m.isCollapsed("d") || !m.isCollapsed("b") {
+		t.Fatalf("first hidden match not revealed: selected=%q collapsed=%v", m.selectedID(), m.collapsed[""])
+	}
+	m = navigate(m, "]") // then the externally created match under b
+	if m.selectedID() != "new" || m.isCollapsed("b") {
+		t.Fatalf("new hidden match not revealed: selected=%q collapsed=%v", m.selectedID(), m.collapsed[""])
+	}
+	m = navigate(m, "r")
+	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{
+		{ID: "aa"}, {ID: "a"}, {ID: "b", Parent: "a"}, {ID: "c", Parent: "d", Title: "needle"},
+		{ID: "d", Parent: "a"}, {ID: "x", Title: "outside"},
+	}, generation: m.watchGeneration})
+	m = updated.(model)
+	if m.selectedID() != "a" || m.selected >= len(m.rows) || m.selected < 0 {
+		t.Fatalf("deleted selection left stale index: selected=%q row=%d", m.selectedID(), m.selected)
+	}
+}
+
+func TestCollapsedParentJumpAndCreatedIssueReveal(t *testing.T) {
+	m := navigationModel([]beads.Issue{
+		{ID: "g"}, {ID: "a", Parent: "g"}, {ID: "b", Parent: "a"},
+		{ID: "c", Parent: "b"}, {ID: "d"}, {ID: "e", Parent: "d"},
+	})
+	m = navigate(m, "G") // c
+	m = navigate(m, "k") // b
+	m = navigate(m, "f") // focus b while full tree is expanded
+	m.collapsed = map[string]map[string]bool{"": {"g": true, "d": true}}
+	m = navigate(m, "@") // a is hidden by collapsed grandparent g in full scope
+	if m.focusRootID != "" || m.selectedID() != "a" || m.isCollapsed("g") || !m.isCollapsed("d") {
+		t.Fatalf("parent jump failed to reveal ancestor path: selected=%q collapsed=%v", m.selectedID(), m.collapsed[""])
+	}
+	m = navigate(m, "z") // collapse a before the created descendant is reloaded
+	m.creationOpen = true
+	m.creationCreatedID, m.creationReloadID = "new", "new"
+	m.startLoad()
+	updated, _ := m.Update(loadedMsg{issues: []beads.Issue{
+		{ID: "g"}, {ID: "a", Parent: "g"}, {ID: "b", Parent: "a"},
+		{ID: "c", Parent: "b"}, {ID: "new", Parent: "c"}, {ID: "d"}, {ID: "e", Parent: "d"},
+	}, generation: m.watchGeneration})
+	m = updated.(model)
+	if m.creationOpen || m.selectedID() != "new" || m.isCollapsed("a") || !m.isCollapsed("d") || m.selected >= len(m.rows) {
+		t.Fatalf("created issue not revealed through collapsed path: selected=%q collapsed=%v", m.selectedID(), m.collapsed[""])
 	}
 }
 

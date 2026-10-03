@@ -174,7 +174,9 @@ type model struct {
 	searching           bool
 	searchInput         string
 	searchQuery         string
-	searchOrigin        int
+	searchOriginID      string
+	searchOriginTopID   string
+	searchOpened        map[string]bool
 	searchOriginScroll  int
 	searchOriginDetails int
 	pendingG            bool
@@ -403,7 +405,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if key == "/" {
 			m.searching = true
 			m.searchInput = ""
-			m.searchOrigin, m.searchOriginScroll, m.searchOriginDetails = m.selected, m.scroll, m.detailsScroll
+			m.searchOriginScroll, m.searchOriginDetails = m.scroll, m.detailsScroll
+			m.searchOriginID = m.selectedID()
+			m.searchOriginTopID = ""
+			if top := m.visibleIssueStart(); top < len(m.rows) {
+				m.searchOriginTopID = m.rows[top].Issue.ID
+			}
+			m.searchOpened = nil
 			m.pendingG = false
 			m.feedback = ""
 			return m, nil
@@ -780,8 +788,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.feedback = "Issue " + printable(id) + " deleted; related issues retained."
 			}
 			if m.searching {
-				m.searchOrigin = m.selected
-				m.searchOriginScroll, m.searchOriginDetails = m.scroll, m.detailsScroll
 				m.previewSearch()
 			}
 			if m.metadataOpen {
@@ -892,7 +898,11 @@ func (m *model) reconcileIssues(issues []beads.Issue) {
 		topID = m.rows[start].Issue.ID
 	}
 	m.issues = issues
+	m.restoreSearchBranches()
 	m.rebuildRows()
+	if selectedID != "" && !m.searching {
+		m.revealIssue(selectedID)
+	}
 	index := visibleTreeIndex(m.scopeRows, m.rows, selectedID)
 	m.selected, m.detailsScroll = 0, 0
 	if index >= 0 {
@@ -988,8 +998,8 @@ func (m *model) toggleCollapse() {
 	m.ensureSelectedVisible()
 }
 
-// revealIssue expands only the ancestors needed to select an issue after a
-// creation or edit, leaving unrelated collapsed branches untouched.
+// revealIssue expands only the ancestor path inside the active scope.
+// Preview expansions are tracked so Esc and query edits can restore them.
 func (m *model) revealIssue(id string) {
 	if visibleTreeIndex(m.scopeRows, m.rows, id) < 0 {
 		return
@@ -998,15 +1008,39 @@ func (m *model) revealIssue(id string) {
 		if m.scopeRows[i].Issue.ID != id {
 			continue
 		}
+		changed := false
 		for depth, j := m.scopeRows[i].Depth-1, i-1; j >= 0 && depth >= 0; j-- {
 			if m.scopeRows[j].Depth == depth {
-				delete(m.collapsed[m.focusRootID], m.scopeRows[j].Issue.ID)
+				ancestor := m.scopeRows[j].Issue.ID
+				if m.collapsed[m.focusRootID][ancestor] {
+					delete(m.collapsed[m.focusRootID], ancestor)
+					changed = true
+					if m.searching {
+						if m.searchOpened == nil {
+							m.searchOpened = make(map[string]bool)
+						}
+						m.searchOpened[ancestor] = true
+					}
+				}
 				depth--
 			}
 		}
-		m.rows = projectTree(m.scopeRows, m.collapsed[m.focusRootID])
+		if changed {
+			m.rows = projectTree(m.scopeRows, m.collapsed[m.focusRootID])
+		}
 		return
 	}
+}
+
+func (m *model) restoreSearchBranches() bool {
+	if len(m.searchOpened) == 0 {
+		return false
+	}
+	for id := range m.searchOpened {
+		m.collapsed[m.focusRootID][id] = true
+	}
+	m.searchOpened = nil
+	return true
 }
 
 // focusedRows takes the contiguous preorder subtree and rebases its guides
@@ -1063,6 +1097,7 @@ func (m *model) exitFocus(selectedID string) {
 	m.invalidateWatch()
 	m.focusRootID = ""
 	m.rebuildRows()
+	m.revealIssue(selectedID)
 	index := visibleTreeIndex(m.scopeRows, m.rows, selectedID)
 	if index < 0 {
 		index = 0
@@ -1123,7 +1158,7 @@ func (m model) activeSearch() string {
 }
 
 func (m model) matchesSearch(row int, query string, sensitive bool) bool {
-	issue := &m.rows[row].Issue
+	issue := &m.scopeRows[row].Issue
 	if _, _, ok := searchSpan(issue.ID, query, sensitive); ok {
 		return true
 	}
@@ -1137,7 +1172,7 @@ func (m model) searchMatchCount(query string) int {
 	}
 	sensitive := strings.IndexFunc(query, unicode.IsUpper) >= 0
 	count := 0
-	for i := range m.rows {
+	for i := range m.scopeRows {
 		if m.matchesSearch(i, query, sensitive) {
 			count++
 		}
@@ -1151,7 +1186,7 @@ func (m model) searchMatches(query string) []int {
 	}
 	sensitive := strings.IndexFunc(query, unicode.IsUpper) >= 0
 	var matches []int
-	for i := range m.rows {
+	for i := range m.scopeRows {
 		if m.matchesSearch(i, query, sensitive) {
 			matches = append(matches, i)
 		}
@@ -1159,48 +1194,88 @@ func (m model) searchMatches(query string) []int {
 	return matches
 }
 
+func (m *model) selectScopedIssue(id string) bool {
+	if visibleTreeIndex(m.scopeRows, m.rows, id) < 0 {
+		return false
+	}
+	m.revealIssue(id)
+	if row := visibleTreeIndex(m.scopeRows, m.rows, id); row >= 0 {
+		m.selectRow(row)
+		return true
+	}
+	return false
+}
+
+func (m *model) restoreSearchOrigin() {
+	if m.restoreSearchBranches() {
+		m.rows = projectTree(m.scopeRows, m.collapsed[m.focusRootID])
+	}
+	if !m.selectScopedIssue(m.searchOriginID) {
+		m.selectRow(0)
+	}
+}
+
 func (m *model) previewSearch() {
 	if m.searchInput == "" {
-		m.selectRow(m.searchOrigin)
+		m.restoreSearchOrigin()
 		return
 	}
+	if m.restoreSearchBranches() {
+		m.rows = projectTree(m.scopeRows, m.collapsed[m.focusRootID])
+	}
 	sensitive := strings.IndexFunc(m.searchInput, unicode.IsUpper) >= 0
+	origin := 0
+	for i := range m.scopeRows {
+		if m.scopeRows[i].Issue.ID == m.searchOriginID {
+			origin = i
+			break
+		}
+	}
 	first, next := -1, -1
-	for i := range m.rows {
+	for i := range m.scopeRows {
 		if m.matchesSearch(i, m.searchInput, sensitive) {
 			if first < 0 {
 				first = i
 			}
-			if i >= m.searchOrigin && next < 0 {
+			if i >= origin && next < 0 {
 				next = i
 			}
 		}
 	}
 	if first < 0 {
+		m.restoreSearchOrigin()
 		m.feedback = "No matches for /" + printable(m.searchInput)
 		return
 	}
 	if next < 0 {
 		next = first
 	}
-	m.selectRow(next)
+	m.selectScopedIssue(m.scopeRows[next].Issue.ID)
 }
 
 func (m *model) updateSearch(msg tea.KeyMsg) {
 	switch msg.String() {
 	case "esc":
+		m.restoreSearchOrigin()
 		m.searching, m.searchInput = false, ""
-		m.selectRow(m.searchOrigin)
-		m.scroll = m.searchOriginScroll
-		m.detailsScroll = m.searchOriginDetails
+		if top := visibleTreeIndex(m.scopeRows, m.rows, m.searchOriginTopID); top >= 0 {
+			m.scroll = top
+		} else {
+			m.scroll = m.searchOriginScroll
+		}
+		if m.selectedID() == m.searchOriginID {
+			m.detailsScroll = m.searchOriginDetails
+		}
 		m.clampDetailsScroll()
 		m.ensureSelectedVisible()
 	case "enter":
 		m.searchQuery = m.searchInput
-		m.searching, m.searchInput = false, ""
 		if m.searchQuery == "" {
-			m.selectRow(m.searchOrigin)
-		} else if m.searchMatchCount(m.searchQuery) == 0 {
+			m.restoreSearchOrigin()
+		}
+		m.searching, m.searchInput = false, ""
+		m.searchOpened = nil
+		if m.searchQuery != "" && m.searchMatchCount(m.searchQuery) == 0 {
 			m.feedback = "No matches for /" + printable(m.searchQuery)
 		} else {
 			m.feedback = ""
@@ -1225,8 +1300,15 @@ func (m *model) nextMatch(direction int) {
 		return
 	}
 	sensitive := strings.IndexFunc(m.searchQuery, unicode.IsUpper) >= 0
+	selected := -1
+	for i := range m.scopeRows {
+		if m.scopeRows[i].Issue.ID == m.selectedID() {
+			selected = i
+			break
+		}
+	}
 	first, last, next := -1, -1, -1
-	for i := range m.rows {
+	for i := range m.scopeRows {
 		if !m.matchesSearch(i, m.searchQuery, sensitive) {
 			continue
 		}
@@ -1234,10 +1316,10 @@ func (m *model) nextMatch(direction int) {
 			first = i
 		}
 		last = i
-		if direction > 0 && i > m.selected && next < 0 {
+		if direction > 0 && i > selected && next < 0 {
 			next = i
 		}
-		if direction < 0 && i < m.selected {
+		if direction < 0 && i < selected {
 			next = i
 		}
 	}
@@ -1246,14 +1328,14 @@ func (m *model) nextMatch(direction int) {
 		return
 	}
 	if next >= 0 {
-		m.selectRow(next)
+		m.selectScopedIssue(m.scopeRows[next].Issue.ID)
 		return
 	}
 	if direction > 0 {
-		m.selectRow(first)
+		m.selectScopedIssue(m.scopeRows[first].Issue.ID)
 		m.feedback = "Search wrapped to top."
 	} else {
-		m.selectRow(last)
+		m.selectScopedIssue(m.scopeRows[last].Issue.ID)
 		m.feedback = "Search wrapped to bottom."
 	}
 }
