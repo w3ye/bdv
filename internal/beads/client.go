@@ -217,6 +217,33 @@ func (c *Client) Update(ctx context.Context, id string, title *string, descripti
 	return err
 }
 
+// SetStatus writes one explicitly selected issue's stored status, then returns
+// the value read back from bd. Readiness from dependencies is a separate,
+// derived condition: blocked is written as a status, never synthesized from
+// prerequisites. A write failure may be ambiguous; inspect before retrying.
+func (c *Client) SetStatus(ctx context.Context, id, status string) (Issue, error) {
+	if err := validateID(id); err != nil {
+		return Issue{}, err
+	}
+	switch status {
+	case "open", "in_progress", "blocked", "closed":
+	default:
+		return Issue{}, fmt.Errorf("unsupported issue status %q: use open, in_progress, blocked, or closed", status)
+	}
+	_, err := c.run(ctx, false, nil, "update", "--json", "--status", status, "--", id)
+	if err != nil {
+		return Issue{}, fmt.Errorf("set status of %q to %q: %w; inspect the issue before retrying", id, status, err)
+	}
+	issue, err := c.Show(ctx, id)
+	if err != nil {
+		return Issue{}, fmt.Errorf("status update of %q succeeded, but read-back failed: %w; inspect the issue before retrying", id, err)
+	}
+	if issue.Status != status {
+		return Issue{}, fmt.Errorf("status update of %q requested %q but bd read back %q; inspect the issue before retrying", id, status, issue.Status)
+	}
+	return issue, nil
+}
+
 // SetLabels replaces an issue's full label set from a comma-separated input.
 // Empty or whitespace-only input clears it. Each value is trimmed, duplicates
 // retain their first occurrence, and empty components are rejected before IO.

@@ -74,6 +74,7 @@ suppress it.
 | Read incoming relations    | `--readonly dep list <id> --direction up --json`                  | Related issues that depend on the requested issue.                                                                                  |
 | Update title               | `update <id> --title <title> --json`                              | Supported by help; use an explicit single ID.                                                                                       |
 | Update description         | `update <id> --body-file - --json`                                | Description supplied on stdin; `--stdin` is an alias.                                                                               |
+| Update status              | `--sandbox update --json --status <status> -- <id>`               | Only `open`, `in_progress`, `blocked`, `closed` are user-selectable; read back with `show` before confirming.                        |
 
 Example observed `where --json` output (complete):
 
@@ -109,8 +110,13 @@ JSONL is a passive export, not the authoritative adapter interface.
 - `--parent <id>` selects children; build recursive descendants from the full
   parent graph, not an assumed recursive query.
 - Stored statuses advertised by list help: `open`, `in_progress`, `blocked`,
-  `deferred`, `closed`. Observed statuses: `open`, `in_progress`. Preserve raw
-  strings and support unknown values; do not convert readiness into status.
+  `deferred`, `closed`. The isolated real-bd transition check read back
+  `open`, `in_progress`, `blocked`, and `closed`; preserve raw strings on reads
+  (including unknown values). An unresolved prerequisite appears in `bd
+  blocked --json` even while `show --json` reports the stored status `open`;
+  conversely, a manual `--status blocked` persists with no prerequisite and
+  remains `blocked` after its prerequisite closes. Never derive or overwrite
+  stored status from prerequisite readiness.
 - Multi-status filtering uses one comma-separated `--status` value. Repeating
   that flag silently replaces the previous value.
 - CLI title/description substring filters are case-insensitive. They do not
@@ -333,6 +339,20 @@ repository's Beads store.
   prevent writes. CLI write failures include stderr and require inspecting
   the issue before retrying. Re-read after success; there is no revision guard
   on concurrent label updates.
+- `Client.SetStatus(ctx, id, status)` accepts precisely `open`,
+  `in_progress`, `blocked`, `closed` with an explicit nonblank ID. It invokes
+  only `bd -C <project> --sandbox update --json --status <status> -- <id>`,
+  then reads `show --json` and returns that issue only if the stored status
+  matches the request. Do not accept command output text as proof of success.
+  Invalid requests do no IO. A bd write failure retains stderr and exit status
+  and instructs inspection before retrying; a failed or mismatched read-back
+  likewise reports ambiguity instead of claiming success. This is not an
+  optimistic concurrency guard: another actor can change status between calls.
+  With a live prerequisite, `bd update --status closed` exited 1 and printed
+  `cannot close blocked issue: <id> is blocked by [<prerequisite>]`; do not
+  force closure or silently alter the requested status. Closing the prerequisite
+  left a manually stored `blocked` unchanged, and `--status open` reopened a
+  formerly closed issue.
 - Always specify one intended ID. In noninteractive sessions, missing IDs are
   errors unless the user enabled `BD_LAST_TOUCHED_FALLBACK`; never rely on that
   fallback. `show` can participate in last-touched selection in normal use.

@@ -94,12 +94,26 @@ func TestBDProcess(t *testing.T) {
 			fmt.Print(`[]`)
 			os.Exit(0)
 		}
+		if os.Getenv("BD_TEST_MODE") == "status-mismatch" {
+			fmt.Print(`[{"id":"--special","status":"open"}]`)
+			os.Exit(0)
+		}
+		if os.Getenv("BD_TEST_MODE") == "status-readback-failure" {
+			fmt.Fprintln(os.Stderr, "read-back unavailable")
+			os.Exit(2)
+		}
+
 		if os.Getenv("BD_TEST_MODE") == "label-show" || os.Getenv("BD_TEST_MODE") == "label-write-failure" {
 			fmt.Print(`[{"id":"--special","title":"Keep title","description":"Keep body","status":"open","labels":["alpha","beta"]}]`)
 			os.Exit(0)
 		}
 		fmt.Print(`[{"id":"--special","title":"Details","status":"in_progress","description":"body","created_by":"William Ye","owner":"owner-not-assignee","started_at":"2026-10-03T01:56:14Z","dependencies":[{"id":"parent","title":"Parent","priority":1,"dependency_type":"parent-child"},{"id":"prerequisite","dependency_type":"blocks"}],"dependents":[{"id":"child","dependency_type":"blocks","created_at":"0001-01-01T00:00:00Z","updated_at":"0001-01-01T00:00:00Z"}],"revision":"-3843578893762861993"}]`)
 	case "update":
+		if os.Getenv("BD_TEST_MODE") == "status-write-failure" {
+			fmt.Fprintln(os.Stderr, "cannot close blocked issue: --special is blocked by [prerequisite]")
+			os.Exit(1)
+		}
+
 		if os.Getenv("BD_TEST_MODE") == "label-write-failure" {
 			fmt.Fprintln(os.Stderr, "label update refused")
 			os.Exit(2)
@@ -268,6 +282,60 @@ func TestUpdateExactSuppliedFieldsAndSafeID(t *testing.T) {
 			want = append(want, "--", "--special")
 			if !reflect.DeepEqual(call.Args, want) {
 				t.Fatalf("update changed unrelated fields or payload: %q", call.Args)
+			}
+		})
+	}
+}
+
+func TestSetStatusValidatesRequestAndConfirmsReadback(t *testing.T) {
+	dir, log := fakeBD(t, "")
+	client := NewClient(dir)
+	for _, status := range []string{"", "deferred", "CLOSED", " open ", "custom-status"} {
+		if _, err := client.SetStatus(context.Background(), "--special", status); err == nil || !strings.Contains(err.Error(), "unsupported issue status") {
+			t.Fatalf("accepted unsupported status %q: %v", status, err)
+		}
+	}
+	if _, err := client.SetStatus(context.Background(), " ", "blocked"); err == nil || !strings.Contains(err.Error(), "explicit") {
+		t.Fatalf("accepted blank ID: %v", err)
+	}
+	if got := calls(t, log); len(got) != 0 {
+		t.Fatalf("invalid status or ID reached bd: %+v", got)
+	}
+	issue, err := client.SetStatus(context.Background(), "--special", "in_progress")
+	if err != nil || issue.Status != "in_progress" || issue.ID != "--special" {
+		t.Fatalf("did not return stored status: %+v, %v", issue, err)
+	}
+	got := calls(t, log)
+	if len(got) != 2 {
+		t.Fatalf("expected one update and one read-back: %+v", got)
+	}
+	assertBound(t, got[0], dir, false)
+	if !reflect.DeepEqual(got[0].Args, []string{"-C", dir, "--sandbox", "update", "--json", "--status", "in_progress", "--", "--special"}) {
+		t.Fatalf("status update touched unrelated fields or ID: %q", got[0].Args)
+	}
+	assertBound(t, got[1], dir, true)
+	if !reflect.DeepEqual(got[1].Args, []string{"-C", dir, "--sandbox", "--readonly", "show", "--json", "--include-dependents", "--id=--special"}) {
+		t.Fatalf("wrong status read-back: %q", got[1].Args)
+	}
+}
+
+func TestSetStatusReportsCLIAndReadbackFailures(t *testing.T) {
+	for _, tc := range []struct {
+		mode, want string
+		count      int
+	}{
+		{"status-write-failure", "cannot close blocked issue: --special is blocked by [prerequisite]", 1},
+		{"status-readback-failure", "read-back unavailable", 2},
+		{"status-mismatch", `requested "closed" but bd read back "open"`, 2},
+	} {
+		t.Run(tc.mode, func(t *testing.T) {
+			dir, log := fakeBD(t, tc.mode)
+			issue, err := NewClient(dir).SetStatus(context.Background(), "--special", "closed")
+			if err == nil || issue.ID != "" || !strings.Contains(err.Error(), tc.want) || !strings.Contains(err.Error(), "inspect the issue before retrying") {
+				t.Fatalf("status failure not actionable: %+v, %v", issue, err)
+			}
+			if got := calls(t, log); len(got) != tc.count {
+				t.Fatalf("unexpected bd calls: %+v", got)
 			}
 		})
 	}
@@ -649,5 +717,77 @@ func TestCreateRealBDRoundTrip(t *testing.T) {
 	}
 	if _, err := client.Create(ctx, CreateRequest{Title: "Bad dependency", Prerequisites: []string{"zz-missing"}}); err == nil || !strings.Contains(err.Error(), "inspect the project before retrying") {
 		t.Fatalf("invalid prerequisite failure not surfaced: %v", err)
+	}
+}
+
+// TestSetStatusRealBDRoundTrip exercises persisted status, not derived readiness.
+func TestSetStatusRealBDRoundTrip(t *testing.T) {
+	dir := os.Getenv("BDV_TEST_ISOLATED_BEADS_PROJECT")
+	if dir == "" {
+		t.Skip("set BDV_TEST_ISOLATED_BEADS_PROJECT to an initialized disposable project")
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	temp, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	systemTemp, err := filepath.EvalSymlinks("/tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(resolved, temp+string(os.PathSeparator)) &&
+		!strings.HasPrefix(resolved, systemTemp+string(os.PathSeparator)) {
+		t.Fatal("integration writes require a disposable project inside a temporary directory")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	client := NewClient(dir)
+	id, err := client.Create(ctx, CreateRequest{Title: "Transition target"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"blocked", "in_progress", "closed", "open"} {
+		issue, err := client.SetStatus(ctx, id, status)
+		if err != nil || issue.ID != id || issue.Status != status {
+			t.Fatalf("set %s with no prerequisite: %+v, %v", status, issue, err)
+		}
+	}
+	prerequisite, err := client.Create(ctx, CreateRequest{Title: "Prerequisite"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	dependent, err := client.Create(ctx, CreateRequest{Title: "Dependent", Prerequisites: []string{prerequisite}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue, err := client.Show(ctx, dependent)
+	if err != nil || issue.Status != "open" || len(issue.Dependencies) != 1 || issue.Dependencies[0].DependsOnID != prerequisite {
+		t.Fatalf("live dependency did not preserve stored open status: %+v, %v", issue, err)
+	}
+	issue, err = client.SetStatus(ctx, dependent, "blocked")
+	if err != nil || issue.Status != "blocked" {
+		t.Fatalf("blocked status not stored with live prerequisite: %+v, %v", issue, err)
+	}
+	if _, err := client.SetStatus(ctx, dependent, "closed"); err == nil ||
+		!strings.Contains(err.Error(), "cannot close blocked issue") ||
+		!strings.Contains(err.Error(), prerequisite) {
+		t.Fatalf("closure refusal lost bd's precise blocker: %v", err)
+	}
+	issue, err = client.Show(ctx, dependent)
+	if err != nil || issue.Status != "blocked" {
+		t.Fatalf("failed close changed stored status: %+v, %v", issue, err)
+	}
+	if _, err := client.SetStatus(ctx, prerequisite, "closed"); err != nil {
+		t.Fatal(err)
+	}
+	issue, err = client.Show(ctx, dependent)
+	if err != nil || issue.Status != "blocked" {
+		t.Fatalf("closing prerequisite changed stored blocked status: %+v, %v", issue, err)
+	}
+	if issue, err = client.SetStatus(ctx, dependent, "open"); err != nil || issue.Status != "open" {
+		t.Fatalf("unable to reopen formerly blocked issue: %+v, %v", issue, err)
 	}
 }
