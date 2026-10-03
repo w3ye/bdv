@@ -266,6 +266,36 @@ This task's actual list and top-level show audit fields were:
   Neither help establishes a machine JSON event stream or a two-second SLA.
   Async polling of ordinary JSON reads is the conservative adapter option.
 
+## Editable issue document
+
+The external editor receives a private temporary UTF-8 text file with this
+structure (the blank line and both header lines are required):
+
+```text
+Title: Example issue title
+
+Description:
+Markdown text starts here.
+```
+
+`Title: ` begins the first line; the title must be nonblank and one line.
+After exactly one blank line, `Description:` must occupy its own line.
+Everything after that header's newline is the description, verbatim:
+Markdown, leading whitespace, Unicode, empty descriptions, and trailing
+newlines are significant. Additional `Title:` or `Description:` lines inside
+the body are ordinary description text. Editors can add a final newline to a
+description that lacked one; that newline becomes part of the new description.
+Keep the first three lines intact; malformed headers do not update either
+field and report how to repair the file.
+
+The file is created with private permissions, and is removed after a valid
+unchanged edit or successful update. Only fields whose text changed relative
+to the original issue snapshot are sent to `bd update`; an unchanged file does
+not call `bd`. On a parsing or `bd update` failure (including cancellation),
+the error names the retained temporary file so its edits can be recovered
+and retried. A successful write should be followed by `show` to refresh the
+issue; the original snapshot is not a concurrency guard.
+
 ## Remaining evidence gaps
 
 Uncommon relation types, custom statuses, redirects, proxied-server paging, and
