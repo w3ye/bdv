@@ -157,6 +157,7 @@ func TestEditorHandoffAndPersistence(t *testing.T) {
 	loader := &editorLoader{issues: []beads.Issue{{ID: "a", Title: "Root"}, {ID: "b", Parent: "a", Title: "Original", Description: long}}}
 	m := editorModel(t, loader)
 	m = navigate(m, "w")
+	m = navigate(m, "W")
 	m = navigate(m, "j")
 	m.detailsScroll = 3
 	m, cmd := openTestEditor(t, m)
@@ -269,13 +270,13 @@ func TestEditorPauseCancelsStaleLoadBeforePostEditRefresh(t *testing.T) {
 	updated, cmd := m.Update(editorExitMsg{})
 	updated, reload := updated.Update(cmd())
 	m = updated.(model)
-	if reload == nil || !m.loadPending {
+	if reload == nil || !m.loadPending || m.watchEnabled || m.watchTickPending {
 		t.Fatal("post-edit refresh not started")
 	}
 	batch := reload().(tea.BatchMsg)
 	updated, _ = m.Update(batch[0]())
 	m = updated.(model)
-	if m.selectedID() != "a" || m.rows[0].Issue.Title != "A" {
+	if m.selectedID() != "a" || m.rows[0].Issue.Title != "A" || m.watchEnabled || m.watchTickPending {
 		t.Fatal("post-edit state not reconciled")
 	}
 }

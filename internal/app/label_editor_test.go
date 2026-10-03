@@ -153,6 +153,7 @@ func TestLabelsWatchAndFocusPreserveDraftAndIgnoreStaleLoad(t *testing.T) {
 	m.loader = loader
 	m = navigate(m, "j")
 	m = navigate(m, "w")
+	m = navigate(m, "W")
 	m = navigate(m, "j")
 	m, _ = labelRune(m, "l")
 	m, _ = labelRune(m, ", draft")

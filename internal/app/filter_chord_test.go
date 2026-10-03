@@ -39,13 +39,15 @@ func TestFilterChordChoicesSelectionAndWatch(t *testing.T) {
  if m.selectedID()!="i" || m.detailsScroll!=2 {t.Fatalf("matching selection/details lost: selected=%q details=%d",m.selectedID(),m.detailsScroll)}
  m=navigationModel(issues)
  m,_=filterKey(m,"w")
- if m.focusRootID!="a" || !m.watchTickPending { t.Fatal("w failed to focus and start watch") }
+ if m.focusRootID!="a" || m.watchEnabled || m.watchTickPending { t.Fatal("w focused issue but changed watch state") }
+ m,_=filterKey(m,"W")
+ if !m.watchEnabled || !m.watchTickPending { t.Fatal("W did not start watch") }
  generation, id := m.watchGeneration,m.watchTickID
  m,_=filterKey(m,"f")
  m,_=filterKey(m,"b")
  if m.focusRootID!="a" || !m.watchTickPending || m.watchGeneration!=generation || m.watchTickID!=id { t.Fatal("filter change restarted or disabled focused watch") }
  m,_=filterKey(m,"w")
- if m.focusRootID!="" || m.watchTickPending { t.Fatal("w did not exit focus after filter") }
+ if m.focusRootID!="" || !m.watchEnabled || !m.watchTickPending { t.Fatal("w changed watch after exit from focus") }
 }
 
 func TestFilterChordCancellationDeadlineAndGeneration(t *testing.T) {
@@ -113,8 +115,11 @@ func TestRealBDFilterChordProgram(t *testing.T) {
  if m.selectedID()!=id {t.Fatalf("new issue %q not selectable",id)}
  m=send('f');if !m.filterArmed || m.focusRootID!="" || !strings.Contains(m.View(),"FILTER · a all") {t.Fatal("terminal f failed to arm filter")}
  m=send('a');if m.filter!=filterAll || m.selectedID()!=id || m.focusRootID!="" {t.Fatalf("terminal fa failed: filter=%v selected=%q focus=%q",m.filter,m.selectedID(),m.focusRootID)}
- m=send('w');if m.focusRootID!=id || !m.watchTickPending {t.Fatal("terminal w failed to focus/watch")}
- m=send('w');if m.focusRootID!="" || m.watchTickPending {t.Fatal("terminal w failed to exit focus")}
+ m=send('w');if m.focusRootID!=id || m.watchEnabled || m.watchTickPending {t.Fatal("terminal w changed watch")}
+ m=send('w');if m.focusRootID!="" || m.watchEnabled || m.watchTickPending {t.Fatal("terminal w failed to exit focus")}
+ m=send('W');if !m.watchEnabled || !m.watchTickPending || m.focusRootID!="" {t.Fatal("terminal W did not enable full-view watch")}
+ m=await(ready);if m.loadPending || m.selectedID()!=id || m.filter!=filterAll {t.Fatal("live bd reload lost current view")}
+ m=send('W');if m.watchEnabled || m.watchTickPending || m.selectedID()!=id {t.Fatal("terminal W did not stop watch and retain view")}
  m=send('q');if !m.quitting {t.Fatal("terminal q failed to quit")}
  select {case e:=<-done:if e!=nil {t.Fatal(e)};case <-ctx.Done():t.Fatal("TUI did not quit")}
 }

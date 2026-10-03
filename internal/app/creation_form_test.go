@@ -182,6 +182,7 @@ func TestCreationSubmitPendingAndReconcileFocus(t *testing.T) {
 			m.detailsScroll = 2
 			m = navigate(m, "G")
 			m = navigate(m, "w")
+			m = navigate(m, "W")
 			m, oldLoad := nextWatchLoad(t, m)
 			oldGeneration := m.watchGeneration
 			_ = oldLoad // a watcher load may still finish despite cancellation.

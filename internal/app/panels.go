@@ -108,7 +108,10 @@ func (m model) renderPanels() string {
 	issues, details := m.panelLayout()
 	heading := "Issues"
 	if m.focusRootID != "" {
-		watch := "watch on"
+		heading += " · FOCUS " + printable(m.focusRootID)
+	}
+	watch := "watch off"
+	if m.watchEnabled {
 		switch {
 		case m.watchPaused:
 			watch = "watch paused"
@@ -116,9 +119,11 @@ func (m model) renderPanels() string {
 			watch = "watch error"
 		case m.loadPending:
 			watch = "watch updating"
+		default:
+			watch = "watch on"
 		}
-		heading += " · FOCUS " + printable(m.focusRootID) + " · " + watch
 	}
+	heading += " · " + watch
 	heading += fmt.Sprintf(" · %s (%d)", m.filter.name(), len(m.scopeRows))
 	issueLines := renderPanel(issues, heading, m.issueLines(issues.rows, issues.contentWidth()))
 	var lines []string
@@ -158,11 +163,11 @@ func (m model) renderPanels() string {
 		} else if m.statusMessage != "" {
 			footer = m.statusMessage
 		} else if m.err != nil && m.hasLoaded {
-			label := "Reload failed: "
-			if m.focusRootID != "" {
-				label = "Watch refresh failed: "
+			label, retry := "Reload failed: ", " · r reload"
+			if m.watchEnabled {
+				label, retry = "Watch refresh failed: ", " · retrying; r reload"
 			}
-			footer = label + printable(m.err.Error()) + " · retrying while focused; r reload"
+			footer = label + printable(m.err.Error()) + retry
 		} else if m.feedback != "" {
 			footer = m.feedback
 		}
@@ -355,7 +360,7 @@ func (m model) detailContent(width int) []string {
 	if m.loading {
 		return []string{"Waiting for issues…"}
 	}
-	if m.err != nil || len(m.rows) == 0 {
+	if len(m.rows) == 0 {
 		return []string{"Select an issue to view details."}
 	}
 	issue := m.selectedIssue()

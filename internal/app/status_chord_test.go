@@ -185,6 +185,7 @@ func TestStatusChordRetiresWatchAndPreservesFailedRefresh(t *testing.T) {
 	m := readyStatusModel(l)
 	m.focusRootID = "a"
 	m.rebuildRows()
+	m.watchEnabled = true
 	m.scheduleWatch()
 	oldGeneration, oldTickID := m.watchGeneration, m.watchTickID
 	m, _ = pressStatus(m, "c")

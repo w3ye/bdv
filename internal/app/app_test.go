@@ -64,6 +64,26 @@ func TestLoadStates(t *testing.T) {
 	}
 }
 
+func TestWatchOffDuringInitialLoadRetainsFirstResult(t *testing.T) {
+	m := newModel(context.Background(), loaderFunc(nil))
+	m = navigate(m, "W")
+	if !m.watchEnabled || !m.watchTickPending {
+		t.Fatal("watch did not start while initial load was pending")
+	}
+	oldGeneration, oldTick := m.watchGeneration, m.watchTickID
+	m = navigate(m, "W")
+	updated, cmd := m.Update(watchTickMsg{generation: oldGeneration, id: oldTick})
+	m = updated.(model)
+	if cmd != nil || m.watchEnabled || m.watchTickPending {
+		t.Fatal("disabled startup watch kept a timer")
+	}
+	updated, _ = m.Update(loadedMsg{generation: oldGeneration, issues: []beads.Issue{{ID: "a", IssueType: "task", Status: "open"}}})
+	m = updated.(model)
+	if !m.hasLoaded || m.loadPending || m.selectedID() != "a" {
+		t.Fatal("watch-off toggle discarded the uncancelable initial read")
+	}
+}
+
 // A slow CLI must not occupy the event loop: both resize and quit must remain
 // usable while the command is pending.
 func TestPendingLoadAllowsResizeAndQuit(t *testing.T) {
@@ -427,7 +447,7 @@ func TestFocusSubtreeSelectionSearchAndParent(t *testing.T) {
 		{"d", 1, []bool{false}, true},
 		{"e", 2, []bool{false, false}, true},
 	})
-	if m.focusRootID != "b" || m.selectedID() != "b" || !strings.Contains(m.View(), "FOCUS b · watch on") {
+	if m.focusRootID != "b" || m.selectedID() != "b" || !strings.Contains(m.View(), "FOCUS b · watch off") {
 		t.Fatalf("focus badge or selection missing: %s", m.View())
 	}
 	m = navigate(m, "/")
@@ -597,6 +617,7 @@ func TestWatchReconcilesChangesAndRetriesWithoutLosingData(t *testing.T) {
 		return nil, nil
 	})
 	m = navigate(m, "w")
+	m = navigate(m, "W")
 	m = navigate(m, "j")
 	m.detailsScroll = 3
 	changed := []beads.Issue{
@@ -643,10 +664,130 @@ func TestWatchReconcilesChangesAndRetriesWithoutLosingData(t *testing.T) {
 	m, load = nextWatchLoad(t, m)
 	updated, _ = m.Update(load())
 	m = updated.(model)
-	if m.focusRootID != "" || m.watchTickPending || m.selectedID() != "z" || len(m.rows) != 2 ||
+	if m.focusRootID != "" || !m.watchTickPending || m.selectedID() != "z" || len(m.rows) != 2 ||
 		!strings.Contains(m.View(), "Focused issue is no longer") {
 		t.Fatalf("deleted root did not restore usable full tree: %+v", m)
 	}
+}
+
+func TestWatchReprojectsEveryFilterInFullAndFocusedViews(t *testing.T) {
+	before := []beads.Issue{
+		{ID: "root", IssueType: "epic", Status: "open"},
+		{ID: "a", Parent: "root", IssueType: "task", Status: "open"},
+		{ID: "b", Parent: "root", IssueType: "task", Status: "blocked"},
+		{ID: "c", Parent: "root", IssueType: "task", Status: "closed"},
+		{ID: "d", Parent: "root", IssueType: "task", Status: "in_progress"},
+	}
+	after := []beads.Issue{
+		{ID: "root", IssueType: "epic", Status: "open"},
+		{ID: "a", Parent: "root", IssueType: "task", Status: "closed"},
+		{ID: "b", Parent: "root", IssueType: "task", Status: "open"},
+		{ID: "c", Parent: "root", IssueType: "task", Status: "blocked"},
+		{ID: "d", Parent: "root", IssueType: "task", Status: "closed"},
+		{ID: "new", Parent: "root", IssueType: "task", Status: "in_progress"},
+	}
+	for _, tc := range []struct {
+		filter issueFilter
+		want   []string
+	}{
+		{filterOpenTasks, []string{"b"}},
+		{filterAll, []string{"root", "a", "b", "c", "d", "new"}},
+		{filterBlocked, []string{"c"}},
+		{filterClosed, []string{"a", "d"}},
+		{filterInProgress, []string{"new"}},
+	} {
+		for _, focused := range []bool{false, true} {
+			name := tc.filter.name()
+			if focused {
+				name += "/focused"
+			} else {
+				name += "/full"
+			}
+			t.Run(name, func(t *testing.T) {
+				m := filteredModel(before)
+				if focused {
+					m.setFilter(filterAll)
+					m = navigate(navigate(m, "g"), "g")
+					m = navigate(m, "w")
+				}
+				m.setFilter(tc.filter)
+				m.loader = loaderFunc(func(context.Context) ([]beads.Issue, error) { return after, nil })
+				m = navigate(m, "W")
+				m, load := nextWatchLoad(t, m)
+				updated, _ := m.Update(load())
+				m = updated.(model)
+				assertFilterIDs(t, m.rows, tc.want...)
+				if len(m.issues) != len(after) || !m.watchEnabled || !m.watchTickPending {
+					t.Fatalf("watch discarded project source or stopped after %s refresh", name)
+				}
+				if focused && m.focusRootID != "root" {
+					t.Fatal("refresh lost focused root hidden by filter")
+				}
+			})
+		}
+	}
+}
+
+func TestWatchInFlightReadUsesCurrentScope(t *testing.T) {
+	m := navigationModel([]beads.Issue{
+		{ID: "root", IssueType: "task", Status: "open"},
+		{ID: "old", Parent: "root", IssueType: "task", Status: "open"},
+		{ID: "outside", IssueType: "task", Status: "closed"},
+	})
+	m.loader = loaderFunc(func(context.Context) ([]beads.Issue, error) {
+		return []beads.Issue{
+			{ID: "root", IssueType: "task", Status: "open"},
+			{ID: "new", Parent: "root", IssueType: "task", Status: "blocked"},
+			{ID: "outside", IssueType: "task", Status: "blocked"},
+		}, nil
+	})
+	m = navigate(m, "w")
+	m = navigate(m, "W")
+	m, load := nextWatchLoad(t, m)
+	generation, tickID := m.watchGeneration, m.watchTickID
+	m = navigate(m, "w")
+	m.setFilter(filterBlocked)
+	updated, _ := m.Update(load())
+	m = updated.(model)
+	assertFilterIDs(t, m.rows, "new", "outside")
+	if m.focusRootID != "" || !m.watchEnabled || !m.watchTickPending || m.watchGeneration != generation || m.watchTickID != tickID {
+		t.Fatal("scope change canceled or duplicated the active full-project watch")
+	}
+}
+
+func TestWatchRetainsCollapsedBranchesAndStopsWithoutLosingDetails(t *testing.T) {
+	m := navigationModel([]beads.Issue{
+		{ID: "root", Title: "Keep", Description: "Last good details"},
+		{ID: "old", Parent: "root"},
+	})
+	m = navigate(m, "z")
+	m.loader = loaderFunc(func(context.Context) ([]beads.Issue, error) {
+		return []beads.Issue{
+			{ID: "root", Title: "Keep", Description: "Last good details"},
+			{ID: "new", Parent: "root"},
+		}, nil
+	})
+	m = navigate(m, "W")
+	m, load := nextWatchLoad(t, m)
+	updated, _ := m.Update(load())
+	m = updated.(model)
+	assertFilterIDs(t, m.rows, "root")
+	assertFilterIDs(t, m.scopeRows, "root", "new")
+	if !m.isCollapsed("root") || m.selectedID() != "root" {
+		t.Fatal("refresh expanded branch or changed selected issue")
+	}
+	oldGeneration, oldTick := m.watchGeneration, m.watchTickID
+	m = navigate(m, "W")
+	updated, cmd := m.Update(watchTickMsg{generation: oldGeneration, id: oldTick})
+	m = updated.(model)
+	if cmd != nil || m.watchEnabled || m.watchTickPending || m.loadPending {
+		t.Fatal("watch-off view scheduled a refresh")
+	}
+	if !strings.Contains(ansi.Strip(strings.Join(m.detailContent(50), "\n")), "Last good details") {
+		t.Fatal("turning watch off hid previously loaded Details")
+	}
+	m = navigate(m, "z")
+	assertFilterIDs(t, m.rows, "root", "new")
 }
 
 func TestWatchInFlightScopeReloadPauseAndCancellation(t *testing.T) {
@@ -657,7 +798,7 @@ func TestWatchInFlightScopeReloadPauseAndCancellation(t *testing.T) {
 		<-ctx.Done()
 		return []beads.Issue{{ID: "stale"}}, ctx.Err()
 	})
-	m = navigate(m, "w")
+	m = navigate(m, "W")
 	m, load := nextWatchLoad(t, m)
 	firstGeneration, firstTick := m.watchGeneration, m.watchTickID
 	firstResult := make(chan tea.Msg, 1)
@@ -703,23 +844,24 @@ func TestWatchInFlightScopeReloadPauseAndCancellation(t *testing.T) {
 	secondResult := make(chan tea.Msg, 1)
 	go func() { secondResult <- batch[0]() }()
 	secondCtx := <-started
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}})
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'W'}})
 	m = updated.(model)
 	select {
 	case <-secondCtx.Done():
 	case <-time.After(time.Second):
-		t.Fatal("exit from focus did not cancel in-flight load")
+		t.Fatal("turning watch off did not cancel in-flight load")
 	}
 	updated, _ = m.Update(<-secondResult)
 	m = updated.(model)
-	if m.focusRootID != "" || m.loadPending || len(m.rows) != 2 || m.err != nil {
-		t.Fatalf("late response after focus exit corrupted full view: %+v", m)
+	if m.watchEnabled || m.watchTickPending || m.loadPending || len(m.rows) != 2 || m.err != nil {
+		t.Fatalf("late response after watch off corrupted view: %+v", m)
 	}
 	updated, cmd = m.Update(watchTickMsg{generation: firstGeneration, id: firstTick})
 	if cmd != nil || updated.(model).loadPending {
 		t.Fatal("retired scope ticker scheduled a poll")
 	}
 	m = navigate(m, "w")
+	m = navigate(m, "W")
 	updated, cmd = m.Update(watchTickMsg{generation: firstGeneration, id: firstTick})
 	m = updated.(model)
 	if cmd != nil || !m.watchTickPending || m.focusRootID != "a" {
@@ -779,7 +921,7 @@ func TestWatchResumeRefreshesFullViewAndCanceledContextStopsPolls(t *testing.T) 
 		return nil, nil
 	}))
 	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{{ID: "a"}}})
-	m = navigate(updated.(model), "w")
+	m = navigate(updated.(model), "W")
 	cancel()
 	updated, cmd = m.Update(watchTickMsg{generation: m.watchGeneration, id: m.watchTickID})
 	m = updated.(model)

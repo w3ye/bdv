@@ -154,8 +154,10 @@ type model struct {
 	collapsed           map[string]map[string]bool
 	hasLoaded           bool
 	loadPending         bool
+	loadGeneration      uint64
 	loadCancel          context.CancelFunc
 	pendingReload       bool
+	watchEnabled        bool
 	watchGeneration     uint64
 	watchTickPending    bool
 	watchTickID         uint64
@@ -266,14 +268,15 @@ func (m model) loadWithContext(ctx context.Context) tea.Cmd {
 func (m *model) startLoad() tea.Cmd {
 	ctx, cancel := context.WithCancel(m.ctx)
 	m.loadCancel = cancel
+	m.loadGeneration = m.watchGeneration
 	m.loadPending = true
 	return m.loadWithContext(ctx)
 }
 
 // Only one timer is scheduled at a time. A tick schedules its successor rather
-// than starting an independent loop; generation tags retire old scope timers.
+// than starting an independent loop; generation tags retire old timers.
 func (m *model) scheduleWatch() tea.Cmd {
-	if m.focusRootID == "" || m.watchPaused || m.quitting || m.watchTickPending || m.ctx.Err() != nil {
+	if !m.watchEnabled || m.watchPaused || m.quitting || m.watchTickPending || m.ctx.Err() != nil {
 		return nil
 	}
 	m.watchTickPending = true
@@ -290,6 +293,21 @@ func (m *model) invalidateWatch() {
 	if m.loadPending && m.loadCancel != nil {
 		m.loadCancel()
 	}
+}
+
+func (m *model) toggleWatch() tea.Cmd {
+	m.watchEnabled = !m.watchEnabled
+	if !m.watchEnabled {
+		if m.loadPending && m.loadCancel == nil {
+			// Init's first load has no cancellation handle. Retire its timer
+			// without invalidating the result needed to populate the view.
+			m.watchTickPending = false
+			return nil
+		}
+		m.invalidateWatch()
+		return nil
+	}
+	return m.scheduleWatch()
 }
 
 // pauseWatch prevents refreshes while another process owns the terminal.
@@ -539,10 +557,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.selectRow(len(m.rows) - 1)
 		case "w":
 			m.toggleFocus()
-			return m, m.scheduleWatch()
+		case "W":
+			return m, m.toggleWatch()
 		case "@":
 			m.jumpToParent()
-			return m, m.scheduleWatch()
 		case "]":
 			m.nextMatch(1)
 		case "[":
@@ -727,7 +745,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 	case watchTickMsg:
-		if msg.generation != m.watchGeneration || msg.id != m.watchTickID || !m.watchTickPending || m.focusRootID == "" || m.watchPaused || m.ctx.Err() != nil {
+		if msg.generation != m.watchGeneration || msg.id != m.watchTickID || !m.watchTickPending || !m.watchEnabled || m.watchPaused || m.ctx.Err() != nil {
 			return m, nil
 		}
 		m.watchTickPending = false
@@ -737,12 +755,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(m.startLoad(), tick)
 	case loadedMsg:
-		// A canceled watcher can finish after the post-create load has begun.
-		// Never consume the new load's pending slot with an older generation.
-		if msg.generation != m.watchGeneration && !m.pendingReload {
-			return m, nil
-		}
-		if !m.loadPending {
+		// Only the active request can release its pending slot. A canceled
+		// generation may finish after a newer request has already begun.
+		if !m.loadPending || msg.generation != m.loadGeneration {
 			return m, nil
 		}
 		m.loadPending = false
@@ -760,11 +775,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.loading, m.err = false, msg.err
 		if msg.err == nil {
 			m.hasLoaded = true
-			wasFocused := m.focusRootID != ""
 			m.reconcileIssues(msg.issues)
-			if wasFocused && m.focusRootID == "" {
-				m.invalidateWatch()
-			}
 			if m.statusReloadID != "" {
 				id, status := m.statusReloadID, m.statusReloadValue
 				m.statusReloadID, m.statusReloadValue = "", ""
@@ -1171,7 +1182,7 @@ func (m *model) toggleFocus() {
 		m.feedback = "No issue selected to focus."
 		return
 	}
-	m.invalidateWatch()
+	// A full-project read remains valid after changing the visible scope.
 	m.focusRootID = m.selectedID()
 	m.focusReturnScroll = m.scroll
 	if top := m.visibleIssueStart(); top < len(m.rows) {
@@ -1187,7 +1198,6 @@ func (m *model) toggleFocus() {
 func (m *model) exitFocus(selectedID string) {
 	offset := m.selected - m.visibleIssueStart()
 	previousID, rootID := m.selectedID(), m.focusRootID
-	m.invalidateWatch()
 	m.focusRootID = ""
 	m.rebuildRows()
 	m.revealIssue(selectedID)
