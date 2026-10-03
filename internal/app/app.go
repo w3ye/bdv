@@ -79,7 +79,10 @@ type createdMsg struct {
 	id  string
 	err error
 }
-
+type labelsSavedMsg struct {
+	id  string
+	err error
+}
 
 type model struct {
 	initialized         *bool
@@ -115,11 +118,19 @@ type model struct {
 	metadataCancel      context.CancelFunc
 	creationOpen        bool
 	creation            creationForm
-	creationPending      bool
-	creationWriteFailed  bool
-	creationCreatedID    string
-	creationReloadID     string
-	creationError        string
+	creationPending     bool
+	creationWriteFailed bool
+	creationCreatedID   string
+	creationReloadID    string
+	creationError       string
+	labelsOpen          bool
+	labelsID            string
+	labelsInput         string
+	labelsCursor        int
+	labelsPending       bool
+	labelsSavedID       string
+	labelsReloadID      string
+	labelsError         string
 	detailsCache        *detailRenderCache
 	feedback            string
 	searching           bool
@@ -282,6 +293,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			return m, nil
 		}
+		if m.labelsOpen {
+			return m, m.updateLabels(msg)
+		}
 		if m.metadataOpen {
 			switch key {
 			case "m", "esc":
@@ -333,6 +347,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.creationReloadID = ""
 			m.creationError = ""
 			m.pendingG = false
+			return m, nil
+		case "l":
+			m.openLabels()
 			return m, nil
 		case "e":
 			return m.openEditor()
@@ -386,6 +403,19 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.resumeWatch()
 		}
 		return m, m.reloadCreated()
+	case labelsSavedMsg:
+		if !m.labelsOpen || !m.labelsPending || msg.id != m.labelsID {
+			return m, nil
+		}
+		m.labelsPending = false
+		if msg.err != nil {
+			m.labelsError = msg.err.Error()
+			return m, m.resumeWatch()
+		}
+		m.labelsSavedID = msg.id
+		m.labelsReloadID = msg.id
+		m.labelsError = ""
+		return m, m.resumeWatch()
 	case editorExitMsg:
 		if !m.editing {
 			return m, nil
@@ -412,7 +442,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.resumeWatch()
 	case tea.MouseMsg:
-		if m.editing || m.searching || m.metadataOpen || m.creationOpen {
+		if m.editing || m.searching || m.metadataOpen || m.creationOpen || m.labelsOpen {
 			return m, nil
 		}
 		if msg.Action == tea.MouseActionMotion && !m.loading && (m.err == nil || m.hasLoaded) {
@@ -468,6 +498,37 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if wasFocused && m.focusRootID == "" {
 				m.invalidateWatch()
 			}
+			if m.labelsReloadID != "" {
+				id := m.labelsReloadID
+				found := false
+				for i := range m.issues {
+					if m.issues[i].ID != id {
+						continue
+					}
+					if m.focusRootID != "" && !m.rowContains(id) {
+						m.exitFocus(id)
+					}
+					for row := range m.rows {
+						if m.rows[row].Issue.ID == id {
+							m.selected = row
+							m.ensureSelectedVisible()
+							found = true
+							break
+						}
+					}
+					break
+				}
+				if found {
+					m.labelsOpen = false
+					m.labelsSavedID = ""
+					m.labelsReloadID = ""
+					m.labelsError = ""
+					m.feedback = "Labels updated for " + printable(id) + "."
+				} else {
+					m.labelsError = "Updated issue " + printable(id) + " is not in the refreshed list. Enter retries reload; Esc closes."
+					m.labelsReloadID = ""
+				}
+			}
 			if m.creationReloadID != "" {
 				id := m.creationReloadID
 				for i := range m.issues {
@@ -509,6 +570,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if m.creationReloadID != "" {
 			m.creationError = "Issue " + printable(m.creationReloadID) + " was created, but reload failed: " + msg.err.Error() + ". Press Enter to reload; do not create it again."
 			m.creationReloadID = ""
+		}
+		if msg.err != nil && m.labelsReloadID != "" {
+			m.labelsError = "Labels were saved for " + printable(m.labelsReloadID) + ", but reload failed: " + msg.err.Error() + ". Enter retries reload; Esc closes."
+			m.labelsReloadID = ""
 		}
 	case metadataMsg:
 		if m.metadataOpen && msg.generation == m.metadataGeneration && msg.id == m.metadataID && msg.id == m.selectedID() {
@@ -952,6 +1017,9 @@ func (m model) View() string {
 		return m.renderCreation()
 	}
 	view := m.renderPanels()
+	if m.labelsOpen {
+		return m.renderLabels(view)
+	}
 	if m.metadataOpen {
 		return m.renderMetadata(view)
 	}

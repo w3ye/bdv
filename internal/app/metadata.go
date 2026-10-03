@@ -63,24 +63,30 @@ func metadataLines(selected beads.Issue, all []beads.Issue, shown *beads.Issue) 
 	lines = append(lines, relationLines(outgoing, byID)...)
 	lines = append(lines, "Blocks:")
 	lines = append(lines, relationLines(incoming, byID)...)
-	labels := "Not available"
-	if issue.Labels != nil {
-		labels = "None"
-		if len(issue.Labels) > 0 {
-			safe := make([]string, len(issue.Labels))
-			for i, label := range issue.Labels {
-				safe[i] = printable(label)
-			}
-			labels = strings.Join(safe, ", ")
-		}
-	}
 	return append(lines,
-		"Labels: "+labels,
+		"Labels: "+labelDisplay(issue.Labels),
 		"Created: "+metadataTime(issue.CreatedAt),
 		"Started: "+metadataTime(issue.StartedAt),
 		"Updated: "+metadataTime(issue.UpdatedAt),
 		"Created by: "+metadataValue(issue.CreatedBy),
 	)
+}
+
+func labelDisplay(labels []string) string {
+	if labels == nil {
+		return "Not available"
+	}
+	if len(labels) == 0 {
+		return "None"
+	}
+	var result strings.Builder
+	for i, label := range labels {
+		if i != 0 {
+			result.WriteString(", ")
+		}
+		result.WriteString(printable(label))
+	}
+	return result.String()
 }
 
 func mergeMetadata(dst, src *beads.Issue) {

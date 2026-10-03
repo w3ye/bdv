@@ -2,6 +2,7 @@ package app
 
 import (
 	"fmt"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -129,7 +130,7 @@ func (m model) renderPanels() string {
 	}
 	footerHeight := max(1, m.height) - issues.height
 	if footerHeight > 0 {
-		footer := "NORMAL · j/k issues · d/u details · m metadata · e edit · n create · / search · ]/[ matches · gg/G first/last · f focus · @ parent · r reload · q quit"
+		footer := "NORMAL · j/k issues · d/u details · m metadata · l labels · e edit · n create · / search · ]/[ matches · gg/G first/last · f focus · @ parent · r reload · q quit"
 		if m.editError != "" {
 			footer = printable(m.editError)
 		} else if m.searching {
@@ -337,7 +338,7 @@ func (m model) detailContent(width int) []string {
 	if cache := m.detailsCache; cache != nil && cache.lines != nil && cache.width == width &&
 		cache.issue.ID == issue.ID && cache.issue.Title == issue.Title &&
 		cache.issue.Description == issue.Description && cache.issue.Status == issue.Status &&
-		cache.issue.IssueType == issue.IssueType && samePriority(cache.issue.Priority, issue.Priority) {
+		cache.issue.IssueType == issue.IssueType && slices.Equal(cache.issue.Labels, issue.Labels) && samePriority(cache.issue.Priority, issue.Priority) {
 		return cache.lines
 	}
 	typeName, status := printable(issue.IssueType), printable(issue.Status)
@@ -349,6 +350,7 @@ func (m model) detailContent(width int) []string {
 	}
 	lines := strings.Split(ansi.Wrap(printable(issue.ID)+" · "+printable(issue.Title), max(1, width), " "), "\n")
 	lines = append(lines, strings.Split(ansi.Wrap("Type: "+typeName+" · Status: "+status+" · Priority: "+priority(*issue), max(1, width), " "), "\n")...)
+	lines = append(lines, strings.Split(ansi.Wrap("Labels: "+labelDisplay(issue.Labels), max(1, width), " "), "\n")...)
 	lines = append(lines, "")
 	description := safeMarkdown(issue.Description)
 	if strings.TrimSpace(description) == "" {

@@ -43,6 +43,7 @@ The left **Issues** panel includes all issues returned by `bd`, including closed
 | `f` | Focus the selected issue and descendants; press again to return to the full tree. |
 | `@` | Select the selected issue's parent, if present. |
 | `e` | Open the selected issue's title/description in an external editor. |
+| `l` | Edit the selected issue's labels in a modal, single-line input. |
 | `m` | Open the selected issue's metadata flyover. |
 | `r` | Reload issues or retry a failed load. |
 | `q` / `Ctrl+C` | Quit in normal mode. |
@@ -59,6 +60,12 @@ Press `n` in normal mode to open the task creation form. The eight unique field 
 Title is required; ID, priority and other fields are optional. A blank ID asks `bd` to generate one (with a parent, typically a dotted child ID); the returned ID is displayed after creation. Priority accepts `0`–`4`, status accepts `open`, `in_progress`, `blocked`, `deferred` or `closed`, and labels/dependencies are comma-separated. ID, parent and prerequisite IDs cannot contain whitespace, commas or colons. Blank priority leaves the bd default in place. `E` names **existing issues that block the new issue**: the new issue depends on them, not the reverse. Invalid entries are marked on the form before any write; correct the field and press `Enter` again from the unfocused form.
 
 On a write failure the form keeps its values for inspection or copying; it never retries that write. A failed command may still have created an issue: inspect the project before opening a new form. If `bd` returns an ID but fails to set the requested parent, that issue already exists; repair its parent rather than submitting another copy. A successful write followed by a failed or incomplete list refresh keeps the form open; unfocused `Enter` retries **only the reload** of that known ID. `Esc` closes the form if you prefer to inspect or reload manually.
+
+### Editing labels
+
+Press `l` on a selected issue to open a continuous, prefilled comma-separated label input. Use Left/Right, Home/End, Backspace and Delete to edit; all letters (including normal-mode shortcuts) are text, and mouse hover cannot change selection. `Enter` saves the entire replacement label set asynchronously; `Esc` cancels without writing. Empty input clears all labels. Whitespace around each label is trimmed and duplicate labels are removed; extra commas or empty entries are rejected. While saving, the modal blocks further input and the focused watcher pauses. Once saved, bdv reloads by the issue's ID, preserving selection and focus (or leaving focus if the issue moved outside its subtree). Watch refreshes during typing update the underlying issue list without replacing your draft.
+
+On a validation or update error the modal retains your draft and shows the error; correct it and press `Enter` again. A failed `bd` update can be ambiguous: inspect the issue before retrying. If the write succeeded but the list reload failed or omitted the issue, `Enter` retries **only the reload**, not the label write; `Esc` closes the modal to inspect manually. Updated labels appear in Details and the metadata flyover.
 
 ### Metadata flyover
 
