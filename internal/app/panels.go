@@ -279,7 +279,7 @@ func (m model) issueLines(height, width int) []string {
 		lines = strings.Split(ansi.Wrap("Could not load issues: "+printable(m.err.Error()), max(1, width), " "), "\n")
 		return append(lines, "Install bd and ensure it is on PATH.", "Open a beads project or run bd init there.", "Press r to retry.")
 	case len(m.rows) == 0:
-		return []string{"No issues in this project.", "Create one with bd create, then press r to reload."}
+		return []string{"No issues in this project.", "Press n to create one."}
 	}
 	query := m.activeSearch()
 	sensitive := strings.IndexFunc(query, unicode.IsUpper) >= 0

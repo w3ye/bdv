@@ -1,6 +1,8 @@
 package app
 
 import (
+	"context"
+	"errors"
 	"reflect"
 	"strings"
 	"testing"
@@ -129,5 +131,185 @@ func TestCreationFormNarrowTerminalAndSearchIsolation(t *testing.T) {
 	m = creationRune(m, ']')
 	if m.selectedID() != "two" {
 		t.Fatalf("search repeat was not remapped to ]: %s", m.selectedID())
+	}
+}
+
+type createLoader struct {
+	issues []beads.Issue
+	id     string
+	err    error
+	writes int
+}
+
+func (l *createLoader) Load(context.Context) ([]beads.Issue, error) {
+	return l.issues, nil
+}
+
+func (l *createLoader) Create(_ context.Context, request beads.CreateRequest) (string, error) {
+	l.writes++
+	if l.err == nil || l.id != "" {
+		l.issues = append(l.issues, beads.Issue{ID: l.id, Title: request.Title, Parent: request.Parent})
+	}
+	return l.id, l.err
+}
+
+func submitCreation(t *testing.T, m model, parent string) (model, tea.Cmd) {
+	t.Helper()
+	m = creationRune(m, 'n')
+	m = creationRune(m, 't')
+	m = creationText(m, "New task")
+	m = creationKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m.creation.values[createParent] = parent
+	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	if cmd == nil {
+		t.Fatal("valid submission did not schedule a write")
+	}
+	return updated.(model), cmd
+}
+
+func TestCreationSubmitPendingAndReconcileFocus(t *testing.T) {
+	for _, tc := range []struct {
+		name, parent string
+	}{
+		{name: "inside subtree", parent: "parent"},
+		{name: "outside subtree", parent: "other"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := &createLoader{issues: []beads.Issue{{ID: "parent"}, {ID: "other"}}, id: "actual-generated-id"}
+			m := navigationModel(l.issues)
+			m.loader = l
+			m.searchQuery = "existing search"
+			m.detailsScroll = 2
+			m = navigate(m, "G")
+			m = navigate(m, "f")
+			m, oldLoad := nextWatchLoad(t, m)
+			oldGeneration := m.watchGeneration
+			_ = oldLoad // a watcher load may still finish despite cancellation.
+			m, write := submitCreation(t, m, tc.parent)
+			if !m.creationPending || !m.watchPaused || l.writes != 0 {
+				t.Fatal("submission was not asynchronous or did not pause watch")
+			}
+			updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			if cmd != nil || !updated.(model).creationPending {
+				t.Fatal("Enter during write triggered another command")
+			}
+			m = creationRune(m, 'q')
+			m = creationKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+			updated, _ = m.Update(tea.WindowSizeMsg{Width: 72, Height: 18})
+			m = updated.(model)
+			if !m.creationOpen || m.quitting || m.width != 72 || m.height != 18 {
+				t.Fatal("write blocked resize, modal protection or terminal responsiveness")
+			}
+			updated, _ = m.Update(write())
+			m = updated.(model)
+			if l.writes != 1 || !m.creationOpen || m.creationCreatedID != l.id {
+				t.Fatalf("write did not preserve known ID until refresh: %+v", m)
+			}
+			updated, refresh := m.Update(loadedMsg{issues: []beads.Issue{{ID: "parent"}}, generation: oldGeneration})
+			m = updated.(model)
+			if refresh == nil || !m.loadPending || !m.creationOpen {
+				t.Fatal("canceled watcher did not schedule a fresh post-create load")
+			}
+			updated, _ = m.Update(loadedMsg{issues: []beads.Issue{{ID: "parent"}}, generation: oldGeneration})
+			m = updated.(model)
+			if !m.loadPending {
+				t.Fatal("late stale watcher result consumed the new pending load")
+			}
+			updated, _ = m.Update(loadedMsg{issues: l.issues, generation: m.watchGeneration})
+			m = updated.(model)
+			if m.creationOpen || m.selectedID() != l.id || m.detailsScroll != 0 || m.searchQuery != "existing search" || m.width != 72 || l.writes != 1 {
+				t.Fatalf("created issue not selected without disturbing unrelated view state: %+v", m)
+			}
+			if (m.focusRootID == "") != (tc.parent == "other") {
+				t.Fatalf("wrong focus after creating %s under %s: %q", l.id, tc.parent, m.focusRootID)
+			}
+			updated, _ = m.Update(loadedMsg{issues: []beads.Issue{{ID: "parent"}}, generation: oldGeneration})
+			if updated.(model).selectedID() != l.id {
+				t.Fatal("late watcher hid selected issue")
+			}
+		})
+	}
+}
+
+func TestCreationFailurePreservesDraftAndPreventsDuplicate(t *testing.T) {
+	for _, tc := range []struct {
+		name, id string
+	}{
+		{name: "ambiguous write failure"}, {name: "created but parent update failed", id: "existing-created-id"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			l := &createLoader{issues: []beads.Issue{{ID: "old"}}, id: tc.id, err: errors.New("bd failed")}
+			m := navigationModel(l.issues)
+			m.loader = l
+			m, write := submitCreation(t, m, "")
+			updated, _ := m.Update(write())
+			m = updated.(model)
+			if !m.creationOpen || m.creationPending || !m.creationWriteFailed || m.creationCreatedID != tc.id || m.creation.values[createTitle] != "New task" || !strings.Contains(m.View(), "bd failed") {
+				t.Fatalf("write failure discarded the form or its error: %+v", m)
+			}
+			m = creationRune(m, 't')
+			m = creationText(m, " edited")
+			m = creationKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+			updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+			m = updated.(model)
+			if cmd != nil || l.writes != 1 || m.creation.values[createTitle] != "New task edited" {
+				t.Fatal("failed write retried or prevented editing the retained draft")
+			}
+			m = creationKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+			if m.creationOpen {
+				t.Fatal("failed write trapped user in creation form")
+			}
+		})
+	}
+}
+
+func TestCreationReloadAfterIncompleteListNeverRepeatsWrite(t *testing.T) {
+	l := &createLoader{issues: []beads.Issue{{ID: "old"}}, id: "new-id"}
+	m := navigationModel(l.issues)
+	m.loader = l
+	m, write := submitCreation(t, m, "")
+	updated, _ := m.Update(write())
+	m = updated.(model)
+	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{{ID: "old"}}, generation: m.watchGeneration})
+	m = updated.(model)
+	if !m.creationOpen || m.creationCreatedID != "new-id" || !strings.Contains(m.View(), "not in the refreshed list") {
+		t.Fatalf("missing issue incorrectly closed form: %+v", m)
+	}
+	updated, reload := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = updated.(model)
+	if reload == nil || l.writes != 1 {
+		t.Fatal("known issue was rewritten instead of reloaded")
+	}
+	updated, _ = m.Update(loadedMsg{issues: l.issues, generation: m.watchGeneration})
+	m = updated.(model)
+	if m.creationOpen || m.selectedID() != "new-id" || l.writes != 1 {
+		t.Fatalf("reload failed to reveal created issue: %+v", m)
+	}
+}
+
+func TestCreationInvalidFormNeverWritesAndCanBeCorrected(t *testing.T) {
+	l := &createLoader{id: "from-bd"}
+	m := navigationModel(nil)
+	m.loader = l
+	m = creationRune(m, 'n')
+	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = updated.(model)
+	if cmd != nil || l.writes != 0 || m.creation.errors[createTitle] == "" || !m.creationOpen {
+		t.Fatal("blank title caused a write or did not mark the invalid field")
+	}
+	m = creationRune(m, 't')
+	m = creationText(m, "Correct title")
+	m = creationKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyEnter})
+	m = updated.(model)
+	if cmd == nil || l.writes != 0 || !m.creationPending {
+		t.Fatal("corrected title did not schedule an asynchronous write")
+	}
+	updated, _ = m.Update(cmd())
+	m = updated.(model)
+	updated, _ = m.Update(loadedMsg{issues: l.issues, generation: m.watchGeneration})
+	m = updated.(model)
+	if l.writes != 1 || m.creationOpen || m.selectedID() != "from-bd" {
+		t.Fatalf("corrected form did not create and select one issue: %+v", m)
 	}
 }

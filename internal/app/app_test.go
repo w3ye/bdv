@@ -33,7 +33,7 @@ func TestLoadStates(t *testing.T) {
 		want   []string
 	}{
 		{name: "loaded", issues: []beads.Issue{{ID: "bdv-1", Title: "First"}, {ID: "bdv-2", Title: "Second"}}, want: []string{"Issues", "Details", "bdv-1", "First", "bdv-2"}},
-		{name: "empty", want: []string{"No issues", "bd create"}},
+		{name: "empty", want: []string{"No issues"}},
 		{name: "missing CLI", err: errors.New("bd executable not found"), want: []string{"Could not load issues:", "bd executable not", "Install", "PATH", "Press r to retry."}},
 		{name: "missing project", err: errors.New("no beads project found"), want: []string{"Could not load issues:", "no beads project", "bd init", "Press r to retry."}},
 	} {

@@ -49,12 +49,14 @@ func (f *creationForm) update(key tea.KeyMsg) bool {
 		if name == "esc" {
 			return true
 		}
-		if name == "enter" {
-			_, _ = f.validatedRequest()
-		}
 		return false
 	}
 	i := f.focused
+	if key.Type == tea.KeySpace {
+		f.replace(i, f.cursor, f.cursor, " ")
+		f.cursor++
+		return false
+	}
 	switch name {
 	case "esc", "enter":
 		f.focused = -1
@@ -105,9 +107,8 @@ func (f *creationForm) replace(i, start, end int, text string) {
 	f.ready = false
 }
 
-// validatedRequest is the complete pre-write boundary. The following task
-// consumes this request when unfocused Enter is wired to persistence; this
-// form never claims success or invokes the CLI on its own.
+// validatedRequest is the complete pre-write boundary; it annotates each
+// invalid field and returns only a request that can be submitted.
 func (f *creationForm) validatedRequest() (beads.CreateRequest, error) {
 	f.errors = [createFieldCount]string{}
 	f.ready = false
@@ -259,12 +260,20 @@ func (m model) renderCreation() string {
 	}
 	lines := renderPanel(g, heading, rows[start:])
 	if height > g.height {
-		footer := "I/T/D/P/S/L/A/E jump · Enter edit/leave · Esc cancel"
-		if m.creation.focused >= 0 {
+		footer := "I/T/D/P/S/L/A/E jump · Enter create · Esc cancel"
+		switch {
+		case m.creationPending:
+			footer = "Creating issue… · wait for bd to finish · Ctrl+C quit"
+		case m.creation.focused >= 0:
 			footer = "EDIT " + creationHints[m.creation.focused] + " · Enter/Esc leave · Ctrl+O newline in Description"
-		} else if m.creation.ready {
-			footer = "Request validated · creation not submitted · choose a field or Esc cancel"
-		} else {
+		case m.creationError != "":
+			footer = printable(m.creationError)
+			if m.creationWriteFailed {
+				footer += " · inspect the project; Esc closes this form, no retry here"
+			}
+		case m.creationCreatedID != "":
+			footer = "Created " + printable(m.creationCreatedID) + " · loading issue… Enter retries reload only"
+		default:
 			for _, problem := range m.creation.errors {
 				if problem != "" {
 					footer = problem + " · choose a field to correct"

@@ -75,6 +75,12 @@ type metadataMsg struct {
 	err        error
 }
 
+type createdMsg struct {
+	id  string
+	err error
+}
+
+
 type model struct {
 	initialized         *bool
 	ctx                 context.Context
@@ -109,6 +115,11 @@ type model struct {
 	metadataCancel      context.CancelFunc
 	creationOpen        bool
 	creation            creationForm
+	creationPending      bool
+	creationWriteFailed  bool
+	creationCreatedID    string
+	creationReloadID     string
+	creationError        string
 	detailsCache        *detailRenderCache
 	feedback            string
 	searching           bool
@@ -202,6 +213,22 @@ func (m *model) resumeWatch() tea.Cmd {
 	return tea.Batch(m.startLoad(), m.scheduleWatch(), m.spinner.Tick)
 }
 
+// reloadCreated never repeats a write. A known ID remains on the form until a
+// fresh project list actually contains it, including after failed refreshes.
+func (m *model) reloadCreated() tea.Cmd {
+	m.creationReloadID = m.creationCreatedID
+	return m.resumeWatch()
+}
+
+func (m model) rowContains(id string) bool {
+	for i := range m.rows {
+		if m.rows[i].Issue.ID == id {
+			return true
+		}
+	}
+	return false
+}
+
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	if m.quitting {
 		return m, nil
@@ -218,8 +245,40 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		if m.creationOpen {
+			if m.creationPending {
+				return m, nil
+			}
+			if key == "enter" && m.creation.focused < 0 {
+				if m.creationWriteFailed {
+					return m, nil
+				}
+				if m.creationCreatedID != "" {
+					m.creationError = ""
+					return m, m.reloadCreated()
+				}
+				request, err := m.creation.validatedRequest()
+				if err != nil {
+					return m, nil
+				}
+				creator, ok := m.loader.(interface {
+					Create(context.Context, beads.CreateRequest) (string, error)
+				})
+				if !ok {
+					m.creationError = "Creation unavailable: this project loader does not support bd create."
+					return m, nil
+				}
+				m.creationPending = true
+				m.creationError = ""
+				m.pauseWatch()
+				ctx := m.ctx
+				return m, func() tea.Msg {
+					id, err := creator.Create(ctx, request)
+					return createdMsg{id: id, err: err}
+				}
+			}
 			if m.creation.update(msg) {
 				m.creationOpen = false
+				m.creationError = ""
 			}
 			return m, nil
 		}
@@ -268,6 +327,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "n":
 			m.creationOpen = true
 			m.creation = newCreationForm()
+			m.creationPending = false
+			m.creationWriteFailed = false
+			m.creationCreatedID = ""
+			m.creationReloadID = ""
+			m.creationError = ""
 			m.pendingG = false
 			return m, nil
 		case "e":
@@ -305,6 +369,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, tea.Batch(m.startLoad(), m.scheduleWatch(), m.spinner.Tick)
 			}
 		}
+	case createdMsg:
+		if !m.creationPending {
+			return m, nil
+		}
+		m.creationPending = false
+		m.creationCreatedID = msg.id
+		if msg.err != nil {
+			m.creationWriteFailed = true
+			m.creationError = msg.err.Error()
+			return m, m.resumeWatch()
+		}
+		if msg.id == "" {
+			m.creationWriteFailed = true
+			m.creationError = "bd create returned no issue ID; inspect the project before attempting another create."
+			return m, m.resumeWatch()
+		}
+		return m, m.reloadCreated()
 	case editorExitMsg:
 		if !m.editing {
 			return m, nil
@@ -359,6 +440,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, tea.Batch(m.startLoad(), tick)
 	case loadedMsg:
+		// A canceled watcher can finish after the post-create load has begun.
+		// Never consume the new load's pending slot with an older generation.
+		if msg.generation != m.watchGeneration && !m.pendingReload {
+			return m, nil
+		}
 		if !m.loadPending {
 			return m, nil
 		}
@@ -382,6 +468,36 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if wasFocused && m.focusRootID == "" {
 				m.invalidateWatch()
 			}
+			if m.creationReloadID != "" {
+				id := m.creationReloadID
+				for i := range m.issues {
+					if m.issues[i].ID == id {
+						if m.focusRootID != "" && !m.rowContains(id) {
+							m.exitFocus(id)
+						} else {
+							for row := range m.rows {
+								if m.rows[row].Issue.ID == id {
+									m.selected = row
+									m.detailsScroll = 0
+									m.ensureSelectedVisible()
+									break
+								}
+							}
+						}
+						m.closeMetadata()
+						m.creationOpen = false
+						m.creationReloadID = ""
+						m.creationCreatedID = ""
+						m.creationError = ""
+						m.feedback = "Issue " + printable(id) + " created."
+						break
+					}
+				}
+				if m.creationReloadID != "" {
+					m.creationError = "Created issue " + printable(id) + " is not in the refreshed list. Press Enter to reload, or Esc to inspect the project; do not create it again."
+					m.creationReloadID = ""
+				}
+			}
 			if m.searching {
 				m.searchOrigin = m.selected
 				m.searchOriginScroll, m.searchOriginDetails = m.scroll, m.detailsScroll
@@ -390,6 +506,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.metadataOpen {
 				return m, m.refreshMetadata()
 			}
+		} else if m.creationReloadID != "" {
+			m.creationError = "Issue " + printable(m.creationReloadID) + " was created, but reload failed: " + msg.err.Error() + ". Press Enter to reload; do not create it again."
+			m.creationReloadID = ""
 		}
 	case metadataMsg:
 		if m.metadataOpen && msg.generation == m.metadataGeneration && msg.id == m.metadataID && msg.id == m.selectedID() {
