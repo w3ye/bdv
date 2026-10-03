@@ -217,6 +217,70 @@ func (c *Client) Update(ctx context.Context, id string, title *string, descripti
 	return err
 }
 
+// SetLabels replaces an issue's full label set from a comma-separated input.
+// Empty or whitespace-only input clears it. Each value is trimmed, duplicates
+// retain their first occurrence, and empty components are rejected before IO.
+// It reads the current issue before writing, skipping equivalent sets (label
+// order has no meaning). A successful write should be followed by Show by the
+// caller; a CLI error can be ambiguous, so inspect before retrying.
+func (c *Client) SetLabels(ctx context.Context, id, input string) error {
+	if err := validateID(id); err != nil {
+		return err
+	}
+	labels, err := parseLabels(input)
+	if err != nil {
+		return err
+	}
+	current, err := c.Show(ctx, id)
+	if err != nil {
+		return fmt.Errorf("read current labels for %q: %w", id, err)
+	}
+	if sameLabels(current.Labels, labels) {
+		return nil
+	}
+	_, err = c.run(ctx, false, nil, "update", "--json", "--set-labels", strings.Join(labels, ","), "--", id)
+	if err != nil {
+		return fmt.Errorf("replace labels for %q: %w; inspect the issue before retrying", id, err)
+	}
+	return nil
+}
+
+func parseLabels(input string) ([]string, error) {
+	if strings.TrimSpace(input) == "" {
+		return nil, nil
+	}
+	seen := make(map[string]struct{})
+	var labels []string
+	for _, part := range strings.Split(input, ",") {
+		label := strings.TrimSpace(part)
+		if label == "" {
+			return nil, errors.New("invalid comma-separated labels: empty label; remove extra commas")
+		}
+		if _, exists := seen[label]; !exists {
+			seen[label] = struct{}{}
+			labels = append(labels, label)
+		}
+	}
+	return labels, nil
+}
+
+func sameLabels(current, desired []string) bool {
+	if len(current) != len(desired) {
+		return false
+	}
+	seen := make(map[string]struct{}, len(desired))
+	for _, label := range desired {
+		seen[label] = struct{}{}
+	}
+	for _, label := range current {
+		if _, exists := seen[label]; !exists {
+			return false
+		}
+		delete(seen, label)
+	}
+	return len(seen) == 0
+}
+
 func validateID(id string) error {
 	if strings.TrimSpace(id) == "" {
 		return errors.New("an explicit nonempty issue ID is required; last-touched fallback is not supported")

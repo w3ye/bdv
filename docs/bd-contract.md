@@ -321,7 +321,18 @@ repository's Beads store.
   `--description <text>` is also supported.
 - Help supports `--status`, `--parent <id>` (empty removes parent),
   `--add-label`, `--remove-label`, and `--set-labels` (replaces all labels).
-  These capabilities do not expand the provisional title/description editor.
+  `Client.SetLabels(ctx, id, input)` takes comma-separated labels: trim each
+  component, keep the first of duplicates, and reject empty components
+  (including leading/trailing commas). A literal comma inside an individual
+  label cannot be represented by this simple input format. Blank/whitespace-only
+  input clears the set. It reads a fresh `show` first and skips the write when
+  the sets match regardless of order.
+  Otherwise use `bd -C <project> --sandbox update --json --set-labels
+  <joined-labels> -- <id>`; an empty flag value clears all labels. No other
+  fields are supplied. Invalid input is rejected before bd; read failures
+  prevent writes. CLI write failures include stderr and require inspecting
+  the issue before retrying. Re-read after success; there is no revision guard
+  on concurrent label updates.
 - Always specify one intended ID. In noninteractive sessions, missing IDs are
   errors unless the user enabled `BD_LAST_TOUCHED_FALLBACK`; never rely on that
   fallback. `show` can participate in last-touched selection in normal use.

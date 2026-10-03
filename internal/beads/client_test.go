@@ -94,8 +94,16 @@ func TestBDProcess(t *testing.T) {
 			fmt.Print(`[]`)
 			os.Exit(0)
 		}
+		if os.Getenv("BD_TEST_MODE") == "label-show" || os.Getenv("BD_TEST_MODE") == "label-write-failure" {
+			fmt.Print(`[{"id":"--special","title":"Keep title","description":"Keep body","status":"open","labels":["alpha","beta"]}]`)
+			os.Exit(0)
+		}
 		fmt.Print(`[{"id":"--special","title":"Details","status":"in_progress","description":"body","created_by":"William Ye","owner":"owner-not-assignee","started_at":"2026-10-03T01:56:14Z","dependencies":[{"id":"parent","title":"Parent","priority":1,"dependency_type":"parent-child"},{"id":"prerequisite","dependency_type":"blocks"}],"dependents":[{"id":"child","dependency_type":"blocks","created_at":"0001-01-01T00:00:00Z","updated_at":"0001-01-01T00:00:00Z"}],"revision":"-3843578893762861993"}]`)
 	case "update":
+		if os.Getenv("BD_TEST_MODE") == "label-write-failure" {
+			fmt.Fprintln(os.Stderr, "label update refused")
+			os.Exit(2)
+		}
 		fmt.Print(`{"success":true}`)
 	case "create":
 		if os.Getenv("BD_TEST_MODE") == "empty-create" {
@@ -263,6 +271,133 @@ func TestUpdateExactSuppliedFieldsAndSafeID(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestSetLabelsReplacesOnlyLabelsAndSkipsEquivalentSets(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, value string
+		write              bool
+	}{
+		{"replacement", " beta, gamma, beta,delta ", "beta,gamma,delta", true},
+		{"clear", "  ", "", true},
+		{"unchanged", " beta,alpha, beta ", "", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir, log := fakeBD(t, "label-show")
+			if err := NewClient(dir).SetLabels(context.Background(), "--special", tc.input); err != nil {
+				t.Fatal(err)
+			}
+			got := calls(t, log)
+			wantCalls := 1
+			if tc.write {
+				wantCalls++
+			}
+			if len(got) != wantCalls {
+				t.Fatalf("expected fresh show and optional write: %+v", got)
+			}
+			assertBound(t, got[0], dir, true)
+			if !reflect.DeepEqual(got[0].Args, []string{"-C", dir, "--sandbox", "--readonly", "show", "--json", "--include-dependents", "--id=--special"}) {
+				t.Fatalf("show wrong issue: %v", got[0].Args)
+			}
+			if tc.write {
+				assertBound(t, got[1], dir, false)
+				if !reflect.DeepEqual(got[1].Args, []string{"-C", dir, "--sandbox", "update", "--json", "--set-labels", tc.value, "--", "--special"}) {
+					t.Fatalf("update changed unrelated fields or ID: %v", got[1].Args)
+				}
+			}
+		})
+	}
+}
+
+func TestSetLabelsRejectsMalformedInputBeforeIOAndReportsFailures(t *testing.T) {
+	dir, log := fakeBD(t, "label-show")
+	client := NewClient(dir)
+	for _, input := range []string{"alpha,,beta", ",alpha", "alpha, ", " , "} {
+		if err := client.SetLabels(context.Background(), "--special", input); err == nil || !strings.Contains(err.Error(), "empty label") {
+			t.Fatalf("accepted malformed labels %q: %v", input, err)
+		}
+	}
+	if err := client.SetLabels(context.Background(), "", "gamma"); err == nil || !strings.Contains(err.Error(), "explicit") {
+		t.Fatalf("accepted missing ID: %v", err)
+	}
+	if got := calls(t, log); len(got) != 0 {
+		t.Fatalf("malformed labels or ID reached bd: %+v", got)
+	}
+	t.Setenv("BD_TEST_MODE", "failure")
+	if err := client.SetLabels(context.Background(), "--special", "gamma"); err == nil || !strings.Contains(err.Error(), "read current labels") {
+		t.Fatalf("show failure did not prevent write: %v", err)
+	}
+	if got := calls(t, log); len(got) != 1 {
+		t.Fatalf("show failure wrote: %+v", got)
+	}
+	t.Setenv("BD_TEST_MODE", "label-write-failure")
+	if err := client.SetLabels(context.Background(), "--special", "gamma"); err == nil ||
+		!strings.Contains(err.Error(), "label update refused") || !strings.Contains(err.Error(), "inspect the issue before retrying") {
+		t.Fatalf("write failure not actionable: %v", err)
+	}
+	if got := calls(t, log); len(got) != 3 {
+		t.Fatalf("unexpected calls after CLI failure: %+v", got)
+	}
+}
+
+// TestSetLabelsRealBDRoundTrip requires an initialized disposable Beads project.
+func TestSetLabelsRealBDRoundTrip(t *testing.T) {
+	dir := os.Getenv("BDV_TEST_ISOLATED_BEADS_PROJECT")
+	if dir == "" {
+		t.Skip("set BDV_TEST_ISOLATED_BEADS_PROJECT to an initialized disposable project")
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	temp, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	systemTemp, err := filepath.EvalSymlinks("/tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(resolved, temp+string(os.PathSeparator)) &&
+		!strings.HasPrefix(resolved, systemTemp+string(os.PathSeparator)) {
+		t.Fatal("integration writes require a disposable project inside a temporary directory")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	client := NewClient(dir)
+	id, err := client.Create(ctx, CreateRequest{Title: "Retain this title", Labels: []string{"old", "keep"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(want []string) {
+		t.Helper()
+		issue, err := client.Show(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if issue.Title != "Retain this title" || issue.Status != "open" || !reflect.DeepEqual(issue.Labels, want) {
+			t.Fatalf("labels replacement changed other fields or returned wrong labels: %+v; want %v", issue, want)
+		}
+	}
+	if err := client.SetLabels(ctx, id, " keep, new, keep "); err != nil {
+		t.Fatal(err)
+	}
+	check([]string{"keep", "new"})
+	if err := client.SetLabels(ctx, id, "new,keep"); err != nil {
+		t.Fatal(err)
+	}
+	if err := client.SetLabels(ctx, id, "new,,keep"); err == nil {
+		t.Fatal("accepted malformed labels")
+	}
+	check([]string{"keep", "new"})
+	if err := client.SetLabels(ctx, id, " "); err != nil {
+		t.Fatal(err)
+	}
+	check(nil)
+	if err := client.SetLabels(ctx, id+"-missing", "other"); err == nil || !strings.Contains(err.Error(), "read current labels") {
+		t.Fatalf("missing issue should fail before writing: %v", err)
+	}
+	check(nil)
 }
 
 func ptr(s string) *string { return &s }
