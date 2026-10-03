@@ -57,6 +57,99 @@ type Client struct{ directory string }
 
 func NewClient(directory string) *Client { return &Client{directory: directory} }
 
+// CreateRequest supplies fields for one new task. An empty ID asks bd to
+// generate one. Explicit ID plus Parent requires a second bd update call,
+// because bd create refuses those flags together. Priority nil leaves bd's
+// default in place, while a non-nil zero selects P0.
+type CreateRequest struct {
+	Title         string
+	ID            string
+	Description   string
+	Priority      *int
+	Status        string
+	Labels        []string
+	Parent        string
+	Prerequisites []string
+}
+
+// Create sends one create command and returns the actual created ID. With an
+// explicit ID and parent, bd requires a subsequent update to set parentage:
+// if that update fails, the issue still exists and its ID is returned with an
+// error so the caller can repair it rather than create a duplicate. Errors
+// before the ID is known may be ambiguous; inspect the project before retrying.
+func (c *Client) Create(ctx context.Context, request CreateRequest) (string, error) {
+	if strings.TrimSpace(request.Title) == "" {
+		return "", errors.New("issue title must not be blank")
+	}
+	if request.ID != "" {
+		if err := validateID(request.ID); err != nil {
+			return "", err
+		}
+	}
+	if request.Parent != "" {
+		if err := validateID(request.Parent); err != nil {
+			return "", fmt.Errorf("parent: %w", err)
+		}
+		// An explicit ID must be created first, then reparented with update.
+	}
+	args := []string{"create", "--json", "--type", "task", "--title", request.Title, "--body-file", "-"}
+	if request.ID != "" {
+		args = append(args, "--id="+request.ID)
+	}
+	if request.Priority != nil {
+		if *request.Priority < 0 || *request.Priority > 4 {
+			return "", errors.New("issue priority must be between 0 and 4")
+		}
+		args = append(args, "--priority", fmt.Sprint(*request.Priority))
+	}
+	if request.Status != "" {
+		args = append(args, "--status", request.Status)
+	}
+	if len(request.Labels) > 0 {
+		for _, label := range request.Labels {
+			if strings.TrimSpace(label) == "" || strings.Contains(label, ",") {
+				return "", fmt.Errorf("invalid label %q: labels must be nonempty and cannot contain commas", label)
+			}
+		}
+		args = append(args, "--labels", strings.Join(request.Labels, ","))
+	}
+	if request.Parent != "" && request.ID == "" {
+		args = append(args, "--parent="+request.Parent)
+	}
+	for _, id := range request.Prerequisites {
+		if err := validateID(id); err != nil {
+			return "", fmt.Errorf("prerequisite: %w", err)
+		}
+		if strings.ContainsAny(id, ",:") {
+			return "", fmt.Errorf("invalid prerequisite %q: IDs cannot contain commas or colons in bd --deps", id)
+		}
+		args = append(args, "--deps=blocked-by:"+id)
+	}
+	if request.Description == "" {
+		args = append(args, "--allow-empty-description")
+	}
+	output, err := c.run(ctx, false, &request.Description, args...)
+	if err != nil {
+		return "", fmt.Errorf("%w; creation may have succeeded, inspect the project before retrying", err)
+	}
+	var result struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(output, &result); err != nil {
+		return "", fmt.Errorf("bd create returned invalid JSON after a successful write: %w; inspect the project before retrying", err)
+	}
+	if strings.TrimSpace(result.ID) == "" {
+		return "", errors.New("bd create returned no ID after a successful write; inspect the project before retrying")
+	}
+	if request.Parent != "" && request.ID != "" {
+		_, err := c.run(ctx, false, nil, "update", "--json", "--parent="+request.Parent, "--", result.ID)
+		if err != nil {
+			return result.ID, fmt.Errorf("created issue %q but could not set parent %q: %w; inspect and repair the existing issue, do not create another", result.ID, request.Parent, err)
+		}
+	}
+	return result.ID, nil
+}
+
 // Load discovers the active project before reading every issue, including closed
 // and normally hidden classes. It does not use embedded-backend offset paging.
 func (c *Client) Load(ctx context.Context) ([]Issue, error) {

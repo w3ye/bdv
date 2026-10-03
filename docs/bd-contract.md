@@ -286,6 +286,31 @@ This task's actual list and top-level show audit fields were:
 - Initial inspection observed no closed-row timestamp shape. The follow-up
   project confirms an optional RFC3339 `closed_at`; do not make it mandatory.
 
+## Creation: confirmed bd 1.3.0 contract
+
+`bd -C <project> --sandbox create --json --type task --title <title>
+--body-file -` accepts Markdown on stdin and returns a single JSON issue object
+with its actual `id` (not an array). Optional `--priority 0..4`, `--status`,
+`--labels <comma-separated>`, and `--parent=<id>` persisted in an isolated
+project. bd rejects `--id` combined with `--parent`: for both fields, create
+with the explicit ID first, then use `bd update --parent=<id> -- <new-id>`.
+This is not atomic; if reparenting fails, keep and report the created ID so
+the user can repair its parent without creating a second issue. Omitting ID
+allows `--parent` to generate a dotted child ID in the single create call.
+Empty stdin requires `--allow-empty-description`. Repeated
+`--deps=blocked-by:<prerequisite-id>` makes the **new** issue depend on those
+existing issues (its `blocks` outgoing edges); `--deps=blocks:<id>` reverses
+the relation and must not be used for prerequisites. Parentage is its own
+`parent-child` edge. Missing prerequisite and duplicate explicit ID return
+nonzero errors. `Client.Create` never retries and does not read after create:
+a failed command or unreadable successful response may represent a persisted
+issue, so inspect the selected project before attempting another create.
+
+The real-bd adapter round-trip test is opt-in: set
+`BDV_TEST_ISOLATED_BEADS_PROJECT` to an initialized disposable project beneath
+the system temporary directory. It does not initialize or modify the live
+repository's Beads store.
+
 ## Updates: supported flags
 
 - Send title and description together for one ID if both changed:

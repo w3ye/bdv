@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"reflect"
 	"strings"
@@ -42,7 +43,7 @@ func TestBDProcess(t *testing.T) {
 	_ = f.Close()
 	command := ""
 	for _, arg := range args {
-		if arg == "where" || arg == "list" || arg == "show" || arg == "update" {
+		if arg == "where" || arg == "list" || arg == "show" || arg == "update" || arg == "create" {
 			command = arg
 			break
 		}
@@ -53,6 +54,11 @@ func TestBDProcess(t *testing.T) {
 	case "failure":
 		fmt.Fprintln(os.Stderr, "no beads project found; run bd init")
 		os.Exit(2)
+	case "parent-failure":
+		if command == "update" {
+			fmt.Fprintln(os.Stderr, "parent disappeared")
+			os.Exit(2)
+		}
 	case "invalid":
 		fmt.Print("not JSON")
 		os.Exit(0)
@@ -91,6 +97,12 @@ func TestBDProcess(t *testing.T) {
 		fmt.Print(`[{"id":"--special","title":"Details","status":"in_progress","description":"body","created_by":"William Ye","owner":"owner-not-assignee","started_at":"2026-10-03T01:56:14Z","dependencies":[{"id":"parent","title":"Parent","priority":1,"dependency_type":"parent-child"},{"id":"prerequisite","dependency_type":"blocks"}],"dependents":[{"id":"child","dependency_type":"blocks","created_at":"0001-01-01T00:00:00Z","updated_at":"0001-01-01T00:00:00Z"}],"revision":"-3843578893762861993"}]`)
 	case "update":
 		fmt.Print(`{"success":true}`)
+	case "create":
+		if os.Getenv("BD_TEST_MODE") == "empty-create" {
+			fmt.Print(`{}`)
+		} else {
+			fmt.Print(`{"id":"created-by-bd"}`)
+		}
 	default:
 		os.Exit(91)
 	}
@@ -316,5 +328,191 @@ func TestEmptyIDsNeverUseLastTouchedFallback(t *testing.T) {
 	}
 	if len(calls(t, log)) != 0 {
 		t.Fatal("empty ID reached CLI")
+	}
+}
+
+func TestCreateSafeArgumentsAndAmbiguousFailure(t *testing.T) {
+	for _, mode := range []string{"", "invalid", "empty-create", "failure"} {
+		t.Run(mode, func(t *testing.T) {
+			dir, log := fakeBD(t, mode)
+			body := "**body**\n\n$(touch nope)\n"
+			title := "--title='$(touch nope)'"
+			id, err := NewClient(dir).Create(context.Background(), CreateRequest{
+				Title: title, ID: "--special", Description: body, Status: "open",
+				Labels: []string{"first", "second"}, Prerequisites: []string{"previous"},
+			})
+			if mode == "" {
+				if err != nil || id != "created-by-bd" {
+					t.Fatalf("create ID from bd: %q, %v", id, err)
+				}
+			} else if err == nil || id != "" || !strings.Contains(err.Error(), "inspect the project before retrying") {
+				t.Fatalf("ambiguous failure must not claim creation or retry: %q, %v", id, err)
+			}
+			got := calls(t, log)
+			if len(got) != 1 {
+				t.Fatalf("create must issue exactly one write: %+v", got)
+			}
+			assertBound(t, got[0], dir, false)
+			if got[0].Body != body {
+				t.Fatalf("stdin Markdown changed: %q", got[0].Body)
+			}
+			want := []string{"-C", dir, "--sandbox", "create", "--json", "--type", "task", "--title", title, "--body-file", "-", "--id=--special", "--status", "open", "--labels", "first,second", "--deps=blocked-by:previous"}
+			if !reflect.DeepEqual(got[0].Args, want) {
+				t.Fatalf("unsafe or unexpected create args: %q", got[0].Args)
+			}
+		})
+	}
+}
+
+func TestCreateRejectsInvalidInputWithoutWriting(t *testing.T) {
+	for _, request := range []CreateRequest{
+		{Title: " \n"},
+		{Title: "title", ID: "  "},
+		{Title: "title", ID: "explicit", Parent: " "},
+		{Title: "title", Parent: " "},
+		{Title: "title", Prerequisites: []string{""}},
+		{Title: "title", Prerequisites: []string{"blocks:wrong-direction"}},
+		{Title: "title", Labels: []string{"contains,comma"}},
+		{Title: "title", Priority: intPtr(5)},
+	} {
+		dir, log := fakeBD(t, "")
+		if id, err := NewClient(dir).Create(context.Background(), request); err == nil || id != "" {
+			t.Fatalf("invalid request accepted: %+v: %q, %v", request, id, err)
+		}
+		if len(calls(t, log)) != 0 {
+			t.Fatalf("invalid request wrote to bd: %+v", request)
+		}
+	}
+}
+
+func TestCreateExplicitIDParentPartialFailure(t *testing.T) {
+	for _, mode := range []string{"", "parent-failure", "invalid"} {
+		t.Run(mode, func(t *testing.T) {
+			dir, log := fakeBD(t, mode)
+			id, err := NewClient(dir).Create(context.Background(), CreateRequest{
+				Title: "Child", ID: "zz-child", Parent: "zz-parent",
+			})
+			got := calls(t, log)
+			if mode == "invalid" {
+				if id != "" || err == nil || len(got) != 1 {
+					t.Fatalf("unreadable create result must not reparent or retry: %q %v %+v", id, err, got)
+				}
+				return
+			}
+			if len(got) != 2 {
+				t.Fatalf("expected one create then one reparent: %+v", got)
+			}
+			if strings.Contains(strings.Join(got[0].Args, " "), "--parent") {
+				t.Fatalf("bd create rejects explicit ID and parent together: %q", got[0].Args)
+			}
+			want := []string{"-C", dir, "--sandbox", "update", "--json", "--parent=zz-parent", "--", "created-by-bd"}
+			if !reflect.DeepEqual(got[1].Args, want) {
+				t.Fatalf("reparented wrong issue: %q", got[1].Args)
+			}
+			if mode == "parent-failure" {
+				if id != "created-by-bd" || err == nil ||
+					!strings.Contains(err.Error(), "parent disappeared") ||
+					!strings.Contains(err.Error(), "do not create another") {
+					t.Fatalf("partially created issue must retain ID and actionable failure: %q, %v", id, err)
+				}
+			} else if id != "created-by-bd" || err != nil {
+				t.Fatalf("explicit child create: %q, %v", id, err)
+			}
+		})
+	}
+}
+
+func intPtr(n int) *int { return &n }
+
+func TestCreateRealBDRoundTrip(t *testing.T) {
+	dir := os.Getenv("BDV_TEST_ISOLATED_BEADS_PROJECT")
+	if dir == "" {
+		t.Skip("set BDV_TEST_ISOLATED_BEADS_PROJECT to a disposable initialized bd project to run real bd integration")
+	}
+	if _, err := exec.LookPath("bd"); err != nil {
+		t.Skip("bd CLI is not installed")
+	}
+	resolved, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	temp, err := filepath.EvalSymlinks(os.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	systemTemp, err := filepath.EvalSymlinks("/tmp")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(resolved, temp+string(os.PathSeparator)) &&
+		!strings.HasPrefix(resolved, systemTemp+string(os.PathSeparator)) {
+		t.Fatal("integration writes require a disposable project inside a temporary directory")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), time.Minute)
+	defer cancel()
+	prefix := fmt.Sprintf("zz-integration-%d", time.Now().UnixNano())
+	client := NewClient(dir)
+	parent, err := client.Create(ctx, CreateRequest{Title: "Parent"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prerequisite, err := client.Create(ctx, CreateRequest{Title: "Prerequisite"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	explicit, err := client.Create(ctx, CreateRequest{Title: "Explicit", ID: prefix + "-explicit"})
+	if err != nil || explicit != prefix+"-explicit" {
+		t.Fatalf("explicit ID: %q, %v", explicit, err)
+	}
+	explicitChild, err := client.Create(ctx, CreateRequest{
+		Title: "Explicit child", ID: prefix + "-explicit-child", Parent: parent,
+	})
+	if err != nil || explicitChild != prefix+"-explicit-child" {
+		t.Fatalf("explicit ID with parent: %q, %v", explicitChild, err)
+	}
+	reparented, err := client.Show(ctx, explicitChild)
+	if err != nil || reparented.Parent != parent {
+		t.Fatalf("explicit child relation: %+v, %v", reparented, err)
+	}
+	body := "## Acceptance\n\n- **real** Markdown\n"
+	created, err := client.Create(ctx, CreateRequest{
+		Title: "Child", Description: body, Priority: intPtr(0), Status: "in_progress",
+		Labels: []string{"alpha", "beta"}, Parent: parent,
+		Prerequisites: []string{prerequisite, explicit},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	issue, err := client.Show(ctx, created)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.HasPrefix(created, parent+".") || issue.ID != created || issue.Title != "Child" ||
+		issue.Description != body || issue.Priority == nil || *issue.Priority != 0 ||
+		issue.Status != "in_progress" || issue.IssueType != "task" || issue.Parent != parent {
+		t.Fatalf("created task fields not persisted: %+v", issue)
+	}
+	if !reflect.DeepEqual(issue.Labels, []string{"alpha", "beta"}) {
+		t.Fatalf("labels not persisted: %v", issue.Labels)
+	}
+	edges := make(map[string]string)
+	for _, edge := range issue.Dependencies {
+		edges[edge.DependsOnID] = edge.Type
+	}
+	if edges[parent] != "parent-child" || edges[prerequisite] != "blocks" || edges[explicit] != "blocks" || len(edges) != 3 {
+		t.Fatalf("wrong dependency directions: %+v", issue.Dependencies)
+	}
+	prior, err := client.Show(ctx, prerequisite)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(prior.Dependents) != 1 || prior.Dependents[0].IssueID != created || prior.Dependents[0].DependsOnID != prerequisite {
+		t.Fatalf("prerequisite must block created task: %+v", prior.Dependents)
+	}
+	if _, err := client.Create(ctx, CreateRequest{Title: "Duplicate", ID: explicit}); err == nil || !strings.Contains(err.Error(), "inspect the project before retrying") {
+		t.Fatalf("duplicate ID failure not surfaced: %v", err)
+	}
+	if _, err := client.Create(ctx, CreateRequest{Title: "Bad dependency", Prerequisites: []string{"zz-missing"}}); err == nil || !strings.Contains(err.Error(), "inspect the project before retrying") {
+		t.Fatalf("invalid prerequisite failure not surfaced: %v", err)
 	}
 }
