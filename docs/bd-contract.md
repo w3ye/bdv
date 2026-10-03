@@ -368,6 +368,38 @@ repository's Beads store.
   Neither help establishes a machine JSON event stream or a two-second SLA.
   Async polling of ordinary JSON reads is the conservative adapter option.
 
+## Deletion: confirmed bd 1.3.0 contract
+
+In a disposable Beads project, `bd delete <id> --dry-run` previewed one
+standalone issue with no changes and showed a child's outgoing parent link.
+For a parent or prerequisite with dependents it exited nonzero and requested
+`--cascade` or `--force`; `--readonly` rejected even `--dry-run`. Without
+`--force`, `bd delete <id>` likewise refused linked parent/prerequisite
+deletion. `bd delete <id> --force` removed **only** the specified parent or
+prerequisite and its links; child/dependent records survived with their
+parent/prerequisite relation removed.
+Never pass `--cascade`, extra IDs, or rely on parsing dry-run text for impact.
+The CLI also updates text references in directly connected issues.
+
+`Client.PreviewDelete(ctx, id)` uses fresh readonly
+`show --json --include-dependents --id=<id>` and returns sorted unique direct
+IDs losing a relationship, from **both** the target's dependencies and its
+dependents. Only incoming child/dependent IDs lose a parent/prerequisite
+when deleting the target; outgoing IDs (the target's parent/prerequisites)
+lose a link to the target but are not themselves orphaned. A UI can distinguish
+the two using the target's `Show(...).Dependents` and `.Dependencies`; label
+the combined preview as *relation loss*, not a list of orphaned issues.
+
+`Client.Delete(ctx, id, approvedImpact)` rereads that impact, requires an exact
+set match (nil/empty permits standalone deletion only), then rereads once
+more immediately before issuing
+`bd -C <project> --sandbox delete --force -- <id>`. A changed set or changed
+relation type between its reads aborts without a write; a changed preview
+must be reconfirmed. Reads or CLI refusals surface the target ID; mismatches
+and write failures also name impacted IDs. A write failure can be ambiguous:
+inspect the project before retrying. The final re-check and `bd delete` are
+**not atomic**; concurrent writers can change relationships between them.
+
 ## Editable issue document
 
 The external editor receives a private temporary UTF-8 text file with this

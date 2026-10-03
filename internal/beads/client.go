@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os/exec"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 )
@@ -189,6 +190,120 @@ func (c *Client) Show(ctx context.Context, id string) (Issue, error) {
 		return Issue{}, fmt.Errorf("bd show did not return exactly the requested issue %q", id)
 	}
 	return issues[0], nil
+}
+
+// PreviewDelete reads direct relationships from bd's supported show command.
+// Returned IDs are sorted and unique, including both prerequisites/parents
+// and dependents/children: each loses a relation if id is deleted. No writes
+// occur, even when bd's own delete --dry-run refuses to preview dependents.
+func (c *Client) PreviewDelete(ctx context.Context, id string) ([]string, error) {
+	issue, err := c.Show(ctx, id)
+	if err != nil {
+		return nil, fmt.Errorf("preview deletion of %q: %w", id, err)
+	}
+	return deletionImpact(issue), nil
+}
+
+// Delete removes exactly id, never its dependents. approvedImpact must be the
+// exact (order-independent) set of direct IDs losing relationships; nil denies
+// any relation loss. Only incoming children/dependents lose a parent or
+// prerequisite, while outgoing parents/prerequisites merely lose this link.
+// A fresh read checks approval; a second read before --force rejects
+// changed edges, including changed relation types. Neither read/write pair is
+// atomic: another writer can modify links between the final read and bd delete.
+// After any CLI failure inspect the project before retrying; a write can be
+// ambiguous. bd --force also updates text references in connected issues.
+func (c *Client) Delete(ctx context.Context, id string, approvedImpact []string) error {
+	if err := validateID(id); err != nil {
+		return fmt.Errorf("delete issue %q: %w", id, err)
+	}
+	for _, approved := range approvedImpact {
+		if err := validateID(approved); err != nil {
+			return fmt.Errorf("delete issue %q: invalid approved impact: %w", id, err)
+		}
+	}
+	initial, err := c.Show(ctx, id)
+	if err != nil {
+		return fmt.Errorf("delete issue %q: read current impact: %w", id, err)
+	}
+	impact := deletionImpact(initial)
+	if !sameImpact(impact, approvedImpact) {
+		return fmt.Errorf("delete issue %q refused: current impacted IDs %v do not match approved IDs %v", id, impact, approvedImpact)
+	}
+	current, err := c.Show(ctx, id)
+	if err != nil {
+		return fmt.Errorf("delete issue %q: re-check impact %v: %w", id, impact, err)
+	}
+	freshImpact := deletionImpact(current)
+	if !sameImpact(impact, freshImpact) || !sameDeletionEdges(initial, current) {
+		return fmt.Errorf("delete issue %q refused: impacted relations changed from %v to %v; preview again", id, impact, freshImpact)
+	}
+	_, err = c.run(ctx, false, nil, "delete", "--force", "--", id)
+	if err != nil {
+		return fmt.Errorf("delete issue %q (impacted IDs %v): %w; inspect the project before retrying", id, impact, err)
+	}
+	return nil
+}
+
+func deletionImpact(issue Issue) []string {
+	if len(issue.Dependencies) == 0 && len(issue.Dependents) == 0 {
+		return nil
+	}
+	ids := make(map[string]struct{}, len(issue.Dependencies)+len(issue.Dependents))
+	for _, edge := range issue.Dependencies {
+		ids[edge.DependsOnID] = struct{}{}
+	}
+	for _, edge := range issue.Dependents {
+		ids[edge.IssueID] = struct{}{}
+	}
+	result := make([]string, 0, len(ids))
+	for id := range ids {
+		result = append(result, id)
+	}
+	sort.Strings(result)
+	return result
+}
+
+func sameImpact(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	seen := make(map[string]bool, len(b))
+	for _, id := range b {
+		if seen[id] {
+			return false
+		}
+		seen[id] = true
+	}
+	for _, id := range a {
+		if !seen[id] {
+			return false
+		}
+	}
+	return true
+}
+
+func sameDeletionEdges(a, b Issue) bool {
+	edges := func(issue Issue) map[string]int {
+		result := make(map[string]int, len(issue.Dependencies)+len(issue.Dependents))
+		for _, edge := range issue.Dependencies {
+			result["out\x00"+edge.DependsOnID+"\x00"+edge.Type]++
+		}
+		for _, edge := range issue.Dependents {
+			result["in\x00"+edge.IssueID+"\x00"+edge.Type]++
+		}
+		return result
+	}
+	first, second := edges(a), edges(b)
+	if len(first) != len(second) {
+		return false
+	}
+	for edge, count := range first {
+		if second[edge] != count {
+			return false
+		}
+	}
+	return true
 }
 
 // Update writes only supplied fields, together in one command. Callers supply

@@ -43,7 +43,7 @@ func TestBDProcess(t *testing.T) {
 	_ = f.Close()
 	command := ""
 	for _, arg := range args {
-		if arg == "where" || arg == "list" || arg == "show" || arg == "update" || arg == "create" {
+		if arg == "where" || arg == "list" || arg == "show" || arg == "update" || arg == "create" || arg == "delete" {
 			command = arg
 			break
 		}
@@ -103,6 +103,31 @@ func TestBDProcess(t *testing.T) {
 			os.Exit(2)
 		}
 
+		mode := os.Getenv("BD_TEST_MODE")
+		if strings.HasPrefix(mode, "delete-") {
+			seen, _ := os.ReadFile(os.Getenv("BD_TEST_LOG"))
+			showCount := strings.Count(string(seen), `"show"`)
+			switch mode {
+			case "delete-standalone":
+				fmt.Print(`[{"id":"--special"}]`)
+			case "delete-race":
+				if showCount > 1 {
+					fmt.Print(`[{"id":"--special","dependents":[{"id":"new-child","dependency_type":"parent-child"}]}]`)
+				} else {
+					fmt.Print(`[{"id":"--special","dependents":[{"id":"child","dependency_type":"parent-child"}]}]`)
+				}
+			case "delete-type-race":
+				kind := "blocks"
+				if showCount > 1 {
+					kind = "parent-child"
+				}
+				fmt.Printf(`[{"id":"--special","dependents":[{"id":"child","dependency_type":%q}]}]`, kind)
+			default:
+				fmt.Print(`[{"id":"--special","dependencies":[{"id":"parent","dependency_type":"parent-child"},{"id":"prerequisite","dependency_type":"blocks"}],"dependents":[{"id":"child","dependency_type":"blocks"},{"id":"child","dependency_type":"parent-child"}]}]`)
+			}
+			os.Exit(0)
+		}
+
 		if os.Getenv("BD_TEST_MODE") == "label-show" || os.Getenv("BD_TEST_MODE") == "label-write-failure" {
 			fmt.Print(`[{"id":"--special","title":"Keep title","description":"Keep body","status":"open","labels":["alpha","beta"]}]`)
 			os.Exit(0)
@@ -125,6 +150,12 @@ func TestBDProcess(t *testing.T) {
 		} else {
 			fmt.Print(`{"id":"created-by-bd"}`)
 		}
+	case "delete":
+		if os.Getenv("BD_TEST_MODE") == "delete-failure" {
+			fmt.Fprintln(os.Stderr, "delete rejected after preview")
+			os.Exit(1)
+		}
+		fmt.Print("deleted")
 	default:
 		os.Exit(91)
 	}
