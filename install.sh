@@ -1,12 +1,17 @@
 #!/bin/sh
-# Install from an explicitly trusted HTTPS release manifest; the installed copy
-# is the launcher, while immutable verified payloads live under XDG_DATA_HOME.
+# The installed copy is a launcher; releases and verified payloads are separate
+# user-owned directories. "Latest" means the locally published release only.
 set -eu
 
 app_dir=${XDG_DATA_HOME:-"$HOME/.local/share"}/bdv
+release_dir=${BDV_RELEASE_DIR:-"${XDG_DATA_HOME:-"$HOME/.local/share"}/bdv-releases"}
 bin_dir=${BDV_BIN_DIR:-"$HOME/.local/bin"}
 
 error() { printf 'bdv: %s\n' "$*" >&2; }
+case $app_dir in
+    /*) ;;
+    *) error 'HOME or XDG_DATA_HOME must be absolute'; exit 1 ;;
+esac
 
 sha256() {
     if command -v shasum >/dev/null 2>&1; then
@@ -19,23 +24,15 @@ sha256() {
     fi
 }
 
-# Restrict the manifest authority to an HTTPS host (possibly with a port).
-# Artifacts are filenames resolved against this same HTTPS directory.
-manifest_base() {
+release_path() {
     case $1 in
-        https://*/*) ;;
-        *) error 'BDV_RELEASE_MANIFEST must be an HTTPS URL with a path'; return 1 ;;
+        /*) ;;
+        *) error 'BDV_RELEASE_DIR must be an absolute path'; return 1 ;;
     esac
-    url_rest=${1#https://}
-    authority=${url_rest%%/*}
-    case $authority in
-        ''|*[!A-Za-z0-9.:-]*|.*|*..) error 'invalid release host'; return 1 ;;
+    case $1 in
+        *'
+'*) error 'release directory cannot contain newlines'; return 1 ;;
     esac
-    path=${url_rest#*/}
-    case $path in
-        ''|*[!A-Za-z0-9._/-]*|../*|*/../*|*/../|./*|*/./*|*/./) error 'invalid release URL path'; return 1 ;;
-    esac
-    printf '%s\n' "${1%/*}"
 }
 
 platform() {
@@ -71,21 +68,55 @@ valid_digest() {
     case $1 in *[!0123456789abcdef]*) return 1 ;; esac
 }
 
-fetch() {
-    # No redirects, untrusted URL schemes, curl config, or disabled TLS checks.
-    if [ -n "${BDV_CA_BUNDLE:-}" ]; then
-        curl -q --fail --silent --show-error --proto '=https' --connect-timeout 5 --max-time 30 \
-            --cacert "$BDV_CA_BUNDLE" --output "$2" "$1"
+# Publishing is the only way this local channel advances. Build from the
+# checkout containing this script; publish the immutable artifact first and
+# atomically replace latest.txt only after its checksum is known.
+publish() (
+    set -eu
+    release_path "$release_dir" || exit 1
+    checkout=$(CDPATH= cd "$(dirname "$0")" && pwd -P)
+    mkdir -p "$release_dir"
+    chmod 700 "$release_dir"
+    lock=$release_dir/.publish-lock
+    attempts=0
+    until mkdir "$lock" 2>/dev/null; do
+        attempts=$((attempts + 1))
+        [ "$attempts" -lt 60 ] || { error 'publish lock unavailable'; exit 1; }
+        sleep 1
+    done
+    build_tmp=
+    manifest_tmp=
+    cleanup() {
+        [ -z "$build_tmp" ] || rm -f "$build_tmp"
+        [ -z "$manifest_tmp" ] || rm -f "$manifest_tmp"
+        rmdir "$lock"
+    }
+    trap cleanup EXIT
+    trap 'exit 1' HUP INT TERM
+    build_tmp=$(mktemp "$release_dir/.build.XXXXXXXX")
+    go build -C "$checkout" -o "$build_tmp" ./cmd/bdv
+    digest=$(sha256 "$build_tmp")
+    valid_digest "$digest" || { error 'cannot hash built executable'; exit 1; }
+    artifact=bdv-$target-$digest
+    if [ -f "$release_dir/$artifact" ] && [ "$(sha256 "$release_dir/$artifact")" = "$digest" ]; then
+        rm -f "$build_tmp"
     else
-        curl -q --fail --silent --show-error --proto '=https' --connect-timeout 5 --max-time 30 \
-            --output "$2" "$1"
+        chmod 700 "$build_tmp"
+        mv -f "$build_tmp" "$release_dir/$artifact"
     fi
-}
+    build_tmp=
+    manifest_tmp=$(mktemp "$release_dir/.latest.XXXXXXXX")
+    printf 'bdv-release-v1\n%s\n%s %s %s\n' "$digest" "$target" "$artifact" "$digest" > "$manifest_tmp"
+    chmod 600 "$manifest_tmp"
+    mv -f "$manifest_tmp" "$release_dir/latest.txt"
+    manifest_tmp=
+    printf 'Published local %s release %s\n' "$target" "$digest"
+)
 
 # Subshell confines the lock and traps to one update attempt, not the executed app.
 refresh() (
     set -eu
-    base=$(manifest_base "$1") || exit 1
+    release_path "$1" || exit 1
     lock=$app_dir/.update-lock
     attempts=0
     until mkdir "$lock" 2>/dev/null; do
@@ -108,7 +139,10 @@ refresh() (
     trap cleanup EXIT
     trap 'exit 1' HUP INT TERM
     manifest_tmp=$(mktemp "$app_dir/.release.XXXXXXXX")
-    fetch "$1" "$manifest_tmp" || exit 1
+    if ! cp "$1/latest.txt" "$manifest_tmp"; then
+        error 'local release manifest unavailable'
+        exit 1
+    fi
     if [ "$(wc -c < "$manifest_tmp")" -gt 65536 ]; then
         error 'release manifest exceeds 64 KiB'
         exit 1
@@ -149,7 +183,10 @@ refresh() (
         fi
     fi
     payload_tmp=$(mktemp "$app_dir/.payload.XXXXXXXX")
-    fetch "$base/$release_artifact" "$payload_tmp" || exit 1
+    if ! cp "$1/$release_artifact" "$payload_tmp"; then
+        error 'local release artifact unavailable'
+        exit 1
+    fi
     if [ "$(sha256 "$payload_tmp")" != "$release_digest" ]; then
         error 'artifact SHA-256 mismatch'
         exit 1
@@ -167,15 +204,15 @@ target=$(platform) || exit 1
 
 case ${0##*/} in
     bdv)
-        if [ ! -f "$app_dir/source" ]; then
-            error 'missing configured release source; reinstall with BDV_RELEASE_MANIFEST'
-            exit 1
+        if [ -f "$app_dir/source" ]; then
+            IFS= read -r release_dir < "$app_dir/source" || release_dir=
+        else
+            release_dir=
         fi
-        IFS= read -r manifest_url < "$app_dir/source" || exit 1
         # A failed check is never reported as an up-to-date launch.
-        if ! refresh "$manifest_url"; then
+        if ! refresh "$release_dir"; then
             if cached_payload; then
-                error "warning: release check failed; using cached $old_version"
+                error "warning: local release check failed; using cached $old_version"
             else
                 error 'no verified cached release available'
                 exit 1
@@ -188,17 +225,23 @@ case ${0##*/} in
         exec "$payload" "$@"
         ;;
     *)
-        manifest_url=${BDV_RELEASE_MANIFEST:-}
-        [ -n "$manifest_url" ] || {
-            error 'set BDV_RELEASE_MANIFEST to the trusted HTTPS release manifest URL'; exit 1;
-        }
-        manifest_base "$manifest_url" >/dev/null || exit 1
+        case ${1:-} in
+            '') publish ;;
+            --publish) publish; exit 0 ;;
+            --install) ;;
+            *) error 'usage: ./install.sh [--publish|--install]'; exit 1 ;;
+        esac
+        release_path "$release_dir" || exit 1
+        case $bin_dir in
+            /*) ;;
+            *) error 'HOME or BDV_BIN_DIR must be absolute'; exit 1 ;;
+        esac
         mkdir -p "$app_dir/payloads" "$bin_dir"
         chmod 700 "$app_dir" "$app_dir/payloads"
         # Bootstrap is verified before publishing either config or launcher.
-        refresh "$manifest_url" || { error 'bootstrap failed; no launcher installed'; exit 1; }
+        refresh "$release_dir" || { error 'bootstrap failed; no launcher installed'; exit 1; }
         source_tmp=$(mktemp "$app_dir/.source.XXXXXXXX")
-        printf '%s\n' "$manifest_url" > "$source_tmp"
+        printf '%s\n' "$release_dir" > "$source_tmp"
         chmod 600 "$source_tmp"
         mv -f "$source_tmp" "$app_dir/source"
         launcher_tmp=$(mktemp "$bin_dir/.bdv.XXXXXXXX")
