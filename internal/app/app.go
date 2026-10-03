@@ -232,6 +232,8 @@ type model struct {
 	searchOriginScroll  int
 	searchOriginDetails int
 	pendingG            bool
+	paletteOpen         bool
+	paletteScroll       int
 	err                 error
 	loading             bool
 	quitting            bool
@@ -354,9 +356,13 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
+		if m.paletteOpen {
+			m.updatePalette(msg.String())
+			return m, nil
+		}
 		key := msg.String()
 		normalAction := BindingAction(ModeNormal, key)
-		if normalAction != "branch" {
+		if normalAction != "branch" && normalAction != "palette" {
 			m.hoveredID = ""
 		}
 		if normalAction == "quit-force" {
@@ -467,6 +473,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			m.cancelStatusChord()
+			return m, nil
+		}
+		if normalAction == "palette" {
+			m.paletteOpen = true
+			m.paletteScroll = 0
 			return m, nil
 		}
 		action := normalAction
@@ -705,6 +716,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.resumeWatch()
 	case tea.MouseMsg:
+		if m.paletteOpen {
+			return m, nil
+		}
 		if msg.Action == tea.MouseActionMotion {
 			m.hoveredID = ""
 		}
@@ -1526,6 +1540,9 @@ func (m *model) jumpToParent() {
 func (m model) View() string {
 	if m.quitting {
 		return ""
+	}
+	if m.paletteOpen {
+		return m.renderPalette()
 	}
 	if m.creationOpen {
 		return m.renderCreation()

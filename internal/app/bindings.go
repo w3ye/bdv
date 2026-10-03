@@ -49,6 +49,7 @@ var normalBindings = []Binding{
 	{"f", "filter", "Application", "filter"},
 	{"W", "watch on/off", "Application", "watch"},
 	{"r", "reload", "Application", "reload"},
+	{"?", "key palette", "Application", "palette"},
 	{"q", "quit", "Application", "quit"},
 	{"ctrl+c", "quit", "Application", "quit-force"},
 }
