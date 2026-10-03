@@ -210,9 +210,7 @@ func TestEditorDiskSemanticsAndRecovery(t *testing.T) {
 		changes, recover bool
 	}{
 		{"q unchanged", "", nil, nil, false, false},
-		{"q bang unwritten", "", nil, nil, false, false},
 		{"wq changed", "Title: Saved\n\nDescription:\nOld", nil, nil, true, false},
-		{"w then q bang", "Title: Saved\n\nDescription:\nOld", nil, nil, true, false},
 		{"nonzero", "Title: Saved\n\nDescription:\nOld", errors.New("exit status 8"), nil, false, true},
 		{"invalid file", "Not a document", nil, nil, false, true},
 		{"bd failure", "Title: Saved\n\nDescription:\nOld", nil, errors.New("bd unavailable"), false, true},

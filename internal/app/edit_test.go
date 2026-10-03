@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"bdv/internal/beads"
 )
@@ -154,23 +155,31 @@ func TestEditableIssueDocumentRealBDRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Skip("bd CLI not installed")
 	}
-	project := filepath.Join(t.TempDir(), "fixture")
+	root := t.TempDir()
+	t.Setenv("HOME", root)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(root, "config"))
+	project := filepath.Join(root, "fixture")
 	if err := os.Mkdir(project, 0700); err != nil {
 		t.Fatal(err)
 	}
-	init := exec.Command(bd, "init", "--non-interactive", "--skip-agents", "--skip-hooks", "-p", "bdvedit")
-	init.Dir = project
-	if output, err := init.CombinedOutput(); err != nil {
-		t.Fatalf("bd init: %v: %s", err, output)
+	// A broken local bd installation must fail visibly instead of hanging the
+	// entire test suite; all commands use this isolated project and sandbox.
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	run := func(args ...string) string {
+		t.Helper()
+		command := exec.CommandContext(ctx, bd, args...)
+		command.Dir = project
+		output, err := command.CombinedOutput()
+		if err != nil {
+			t.Fatalf("bd %s: %v (context: %v): %s", args[0], err, ctx.Err(), output)
+		}
+		return strings.TrimSpace(string(output))
 	}
-	create := exec.Command(bd, "-C", project, "--sandbox", "create", "--silent", "--title", "Initial", "--description", "first")
-	output, err := create.CombinedOutput()
-	if err != nil {
-		t.Fatalf("bd create: %v: %s", err, output)
-	}
-	id := strings.TrimSpace(string(output))
+	run("--sandbox", "init", "--non-interactive", "--skip-agents", "--skip-hooks", "-p", "bdvedit")
+	id := run("-C", project, "--sandbox", "create", "--silent", "--title", "Initial", "--description", "first")
 	client := beads.NewClient(project)
-	issue, err := client.Show(context.Background(), id)
+	issue, err := client.Show(ctx, id)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -184,11 +193,11 @@ func TestEditableIssueDocumentRealBDRoundTrip(t *testing.T) {
 	if err := os.WriteFile(path, []byte(documentPrefix+title+descriptionMarker+body), 0600); err != nil {
 		t.Fatal(err)
 	}
-	updated, err := persistIssueDocument(context.Background(), client, issue, path)
+	updated, err := persistIssueDocument(ctx, client, issue, path)
 	if err != nil || !updated {
 		t.Fatalf("persist: updated=%v err=%v", updated, err)
 	}
-	current, err := client.Show(context.Background(), id)
+	current, err := client.Show(ctx, id)
 	if err != nil || current.Title != title || current.Description != body {
 		t.Fatalf("round trip: issue=%+v err=%v", current, err)
 	}
