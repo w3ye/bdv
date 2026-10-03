@@ -1,0 +1,96 @@
+# bdv
+
+`bdv` is a standalone terminal viewer for [Beads (`bd`)](https://github.com/gastownhall/beads) projects. It displays the full issue hierarchy, renders issue descriptions as Markdown, and opens your own editor for title/description changes. It is not a `bd` plugin and does not modify Beads storage directly: it runs the installed `bd` CLI in the selected project. The CLI contract has been validated against **bd 1.3.0**; other versions are not verified and must support the same JSON commands and flags.
+
+## Install and launch
+
+You need Go **1.24.2 or newer** (see [`go.mod`](go.mod)), `bd` on your `PATH`, and an initialized Beads project. From this repository:
+
+```sh
+go build -o ./bdv ./cmd/bdv     # build a local executable
+./bdv --help
+./bdv /path/to/project         # select a project explicitly
+```
+
+Alternatively, install into your Go binary directory (usually `$(go env GOPATH)/bin`, which must be on `PATH`), or run from the source checkout:
+
+```sh
+go install ./cmd/bdv
+bdv /path/to/project
+# or, from the source checkout:
+go run ./cmd/bdv /path/to/project
+```
+
+Without an argument, `bdv` uses the current working directory; `cd /path/to/project && bdv` is equivalent. A directory inside a Beads project is also valid if `bd where` finds that project. `bdv` runs `bd -C <selected-directory> --sandbox` for project-scoped commands and `--readonly` for reads. An empty project is fine: create an issue with `bd create` and press `r` to reload. `bdv --help` prints a short usage summary; it does not enter the TUI.
+
+Use a UTF-8 interactive terminal with color and an installed **Nerd Font** selected in your terminal's font settings. Status icons use Nerd Font glyphs (open, in progress, blocked, closed, deferred, and unknown); without the font they may appear as squares, but the issue ID, priority, title and Details status remain available. Truecolor improves type-color fidelity. There is no bundled font or graphical font check. The UI uses the alternate screen, accepts keyboard input and optionally mouse-motion events, and reflows on terminal resize. At widths below 52 columns the Details panel is hidden; widen the terminal to see it. Run it directly in an interactive terminal rather than piping output.
+
+## Reading issues
+
+The left **Issues** panel includes all issues returned by `bd`, including closed issues and normally hidden gates, infrastructure issues and templates. It does not filter by label. Parents and descendants are arranged from explicit parent relationships (not issue-ID prefixes or blocking dependencies), with IDs in alphabetical order among siblings. Tree guides show nesting; missing parents leave an issue at the root. Each row has a status glyph and priority (`P?` means unavailable). The **title** is colored by type: epic purple, feature green, chore orange, bug red, task/unknown gray. The selected row is highlighted. The right **Details** panel shows type, raw status, priority and a rendered Markdown description; `No description provided.` means none was supplied. Resizing can rewrap the text and clamp its scroll position.
+
+### Normal-mode controls
+
+| Key / action | Behavior |
+| --- | --- |
+| `j` / `k` | Select next / previous issue; Details follows the selection. |
+| `gg` / `G` | Select first / last issue in the current tree or focused subtree. Press `g` twice. |
+| `d` / `u` | Scroll **Details** down / up by half a viewport, without moving the issue selection. |
+| `/` | Open incremental search prompt. |
+| `Enter` / `Esc` | Confirm / cancel **while in the search prompt** (see below). They have no normal-mode navigation effect. |
+| `n` / `N` | Move forward / backward through confirmed search matches, wrapping at the ends. |
+| `f` | Focus the selected issue and descendants; press again to return to the full tree. |
+| `@` | Select the selected issue's parent, if present. |
+| `e` | Open the selected issue's title/description in an external editor. |
+| `m` | Open the selected issue's metadata flyover. |
+| `r` | Reload issues or retry a failed load. |
+| `q` / `Ctrl+C` | Quit in normal mode. |
+| Mouse hover | Select a visible Issues row, if your terminal forwards mouse-motion events; hovering Details does nothing. |
+
+Search matches *literal* substrings of issue **IDs or titles**; it is not a regular expression, does not search descriptions, and never filters the hierarchy. Typing in `/` previews the next match at/after your original selection (wrapping to the first), highlights matching text and shows a match count. A query with any uppercase letter is case-sensitive; an all-lowercase query matches without regard to case. `Enter` confirms the query; `Esc` cancels the prompt and restores the original selection, Issues scroll and Details scroll without replacing the previous confirmed query. Backspace removes a character. A query with no matches leaves the selected issue in place and displays `No matches`. `n`/`N` search the current scope only; if no query was confirmed, the footer prompts you to search.
+
+Focus (`f`) makes the chosen issue the root of the visible subtree. The Issues heading shows `FOCUS <issue ID>` with `watch on`, `watch updating`, `watch error`, or `watch paused`. While focused, bdv automatically polls `bd` about once per second: external changes to issues and hierarchy appear without pressing `r`. A failed refresh leaves the last successfully loaded **issue list** in place, displays the error, and retries; `r` forces a reload. The Details panel may temporarily show an unavailable message after a failed reload. If the focused issue disappears, focus exits to the full tree. `@` within the subtree selects a visible parent; at the focused root, `@` exits focus and selects its parent **if that parent is in the loaded project**. If there is no parent or it is missing, the footer explains why nothing changed. Outside focus, no automatic watch runs: press `r` to refresh.
+
+### Metadata flyover
+
+Press `m` on a selected issue to see its parent, blocking prerequisites (`Depends on`), issues it blocks (`Blocks`), labels, creation/start/update timestamps and creator. Metadata is sourced from the issue list and an additional asynchronous `bd show` request; if `show` fails, available list metadata remains visible with a `Show unavailable` message. Absent fields display **Not available**, whereas known-empty relationships or labels display **None**. In particular, `Started` is shown only when `bd` supplies `started_at`; it is never inferred from status or update time. Available timestamps retain their RFC3339 offset and precision.
+
+The flyover is **modal**: `j`/`k` or Up/Down scroll by a line; `d`/`u` or Page Down/Page Up scroll by half a viewport. `m` or `Esc` closes it and restores the underlying selection, Details position and search/focus context. Other background keys, including `q`, and mouse hover do nothing while it is open; `Ctrl+C` still quits. If an existing search prompt is open, typing `m` adds `m` to that query rather than opening metadata.
+
+## Editing and recovery
+
+Press `e` in normal mode to edit a selected issue. `bdv` uses `$EDITOR` when nonblank, then `$VISUAL`, then `vi`. Set a command with optional arguments; POSIX-style single/double quoting and backslash escapes allow paths/arguments with spaces:
+
+```sh
+export EDITOR='"/path/to/My Editor" --wait'
+# or
+export EDITOR='nvim -u NONE'
+```
+
+This setting is parsed into arguments **without invoking a shell**: shell substitutions, pipes and environment expansion are not run. The temporary file path is passed as an additional, final argument; do not put a filename placeholder in `$EDITOR`. Use a terminal editor, or configure your graphical editor to wait for the file to close (such as its `--wait` option). If the editor is missing or its arguments cannot be parsed, the footer reports an error and no editor is launched.
+
+The editor receives a private UTF-8 temporary file in this exact format:
+
+```text
+Title: New single-line title
+
+Description:
+Markdown description starts here.
+```
+
+Keep `Title: ` on line one, a **blank line**, and `Description:` alone on line three. The title cannot be empty or contain a newline. Everything after `Description:` and its newline is the description verbatim, including indentation and trailing newlines. The description may be empty; extra `Title:` or `Description:` text in the description is ordinary body text. Only title and description are editable this way; status, parent, labels and other metadata are not changed.
+
+The terminal is handed to the editor and reclaimed when it exits; focus watch pauses during the handoff and persistence, then resumes. In a Vim-like editor, `:wq` saves and exits, `:q` exits if unchanged, and `:q!` exits without saving **unsaved changes**. `:q!` does *not* undo an earlier `:w`: bdv applies whatever is on disk when the editor exits successfully. An unchanged document causes no `bd` update; a changed document is validated and its changed fields are sent to `bd update` before bdv reloads the list. A successful/unchanged edit removes the temporary file.
+
+If the editor exits with a nonzero code, the document is malformed, or `bd update` fails, **the file is kept** and the footer prints its path (`bdv-issue-*.md`). Copy that path immediately. Fix the underlying issue (for example, restore `bd` on `PATH` or resolve a project write error), inspect the retained file and preserve its title/description; correct missing headers if needed. `bdv` does **not** automatically retry that file: press `e` to open a fresh document for the same issue, paste the recovered changes into the valid format and save again, or apply them with `bd update` yourself. Do not discard the retained file until the issue reflects your edits. If a write succeeded but removing the temporary file failed, the footer reports that cleanup error; check the issue before applying the file again. An editor's own unsaved changes are not recoverable by bdv.
+
+## Troubleshooting
+
+- **`bd` executable not found / project not found:** install `bd` and check `bd --version`; run `bd where` from the intended directory, initialize one with `bd init` if needed, then press `r` in bdv. A standalone `bdv` binary does **not** include `bd`.
+- **Blank project or unexpectedly missing rows:** verify the chosen directory (`bdv /path/to/project`) and `bd list --all` there; press `r` outside focus or exit focus with `f` to inspect the whole tree. Search highlights results but does not hide rows.
+- **Icons look wrong / text is clipped:** choose a Nerd Font in the terminal, verify UTF-8 and color support, and enlarge the terminal. This repository cannot validate the appearance of your physical font.
+- **No mouse selection:** mouse motion must reach the terminal application. Use `j`/`k` instead; modal and search modes intentionally ignore hover.
+- **Editor does not return / edit failed:** configure `$EDITOR` with the correct executable/arguments and a wait option for graphical editors. Leave the editor normally, read the footer for a retained document path and follow the recovery instructions above.
+- **A watch error appears:** the last successful issue list remains visible while focused; check `bd where`/`bd list` in the selected project, press `r` to retry immediately, or let focused watch retry. Outside focus only manual reload is available.
+
+For the precise installed `bd` JSON contract, see [the adapter notes](docs/bd-contract.md).
