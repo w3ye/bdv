@@ -36,6 +36,7 @@ The left **Issues** panel includes all issues returned by `bd`, including closed
 | `j` / `k` | Select next / previous issue; Details follows the selection. |
 | `gg` / `G` | Select first / last issue in the current tree or focused subtree. Press `g` twice. |
 | `d` / `u` | Scroll **Details** down / up by half a viewport, without moving the issue selection. |
+| `D` | Preview and confirm deletion of exactly the selected issue (uppercase; `d` still scrolls Details). |
 | `/` | Open incremental search prompt. |
 | `Enter` / `Esc` | Confirm / cancel **while in the search prompt**; in the creation form they leave a focused field or act on the unfocused form. |
 | `]` / `[` | Move forward / backward through confirmed search matches, wrapping at the ends. |
@@ -69,6 +70,12 @@ On a write failure the form keeps its values for inspection or copying; it never
 Press `l` on a selected issue to open a continuous, prefilled comma-separated label input. Use Left/Right, Home/End, Backspace and Delete to edit; all letters (including normal-mode shortcuts) are text, and mouse hover cannot change selection. `Enter` saves the entire replacement label set asynchronously; `Esc` cancels without writing. Empty input clears all labels. Whitespace around each label is trimmed and duplicate labels are removed; extra commas or empty entries are rejected. While saving, the modal blocks further input and the focused watcher pauses. Once saved, bdv reloads by the issue's ID, preserving selection and focus (or leaving focus if the issue moved outside its subtree). Watch refreshes during typing update the underlying issue list without replacing your draft.
 
 On a validation or update error the modal retains your draft and shows the error; correct it and press `Enter` again. A failed `bd` update can be ambiguous: inspect the issue before retrying. If the write succeeded but the list reload failed or omitted the issue, `Enter` retries **only the reload**, not the label write; `Esc` closes the modal to inspect manually. Updated labels appear in Details and the metadata flyover.
+
+### Deleting an issue
+
+Press uppercase `D` to open a modal showing the selected issue's exact ID and title, and a fresh preview of IDs whose links will be removed. Only the selected issue is deleted; related issues are **not** cascaded. Incoming children/dependents are orphaned (lose a parent or prerequisite); outgoing parents/prerequisites merely lose the deleted issue's link. Use Up/Down or Page Up/Page Down to scroll long impact previews. Type the displayed issue ID **exactly**, then press `Enter`. When any relationships are affected, a second prompt requires `ORPHAN` for incoming children/dependents, or `LINKS` when only outgoing links are lost, followed by `Enter`. A final fresh impact check occurs before the asynchronous delete; changed links reset both confirmations and require review. `Esc` cancels without writing (`n` also cancels with empty input, unless the selected ID begins with `n`, in which case it types the ID). Other normal-mode keys and mouse hover cannot act through the modal; repeated submissions during deletion are ignored.
+
+On success bdv refreshes the issue list and selects the next surviving visible issue (or previous if none), leaving focus if its root was deleted. Confirmed search remains available and stale watch/metadata results cannot replace the refreshed selection. If the delete command fails, inspect the project before another attempt: a write failure may be ambiguous. If deletion succeeded but refresh failed, `Enter` retries **only the reload**, never another delete; `Esc` closes the modal for manual inspection.
 
 ### Metadata flyover
 

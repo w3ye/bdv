@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -69,7 +70,6 @@ type statusSavedMsg struct {
 	issue  beads.Issue
 	err    error
 }
-
 
 type editorExitMsg struct {
 	err error
@@ -150,6 +150,20 @@ type model struct {
 	labelsSavedID       string
 	labelsReloadID      string
 	labelsError         string
+	deleteOpen          bool
+	deleteID            string
+	deleteTitle         string
+	deleteInput         string
+	deleteScroll        int
+	deleteStage         int
+	deletePreview       deletePreview
+	deleteError         string
+	deleteWriting       bool
+	deletePending       bool
+	deleteSaved         bool
+	deleteGeneration    uint64
+	deleteNextID        string
+	deletePreviousID    string
 	detailsCache        *detailRenderCache
 	feedback            string
 	searching           bool
@@ -275,6 +289,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.editing {
 			return m, nil
 		}
+		if m.deleteOpen {
+			return m, m.updateDelete(msg)
+		}
 		if m.creationOpen {
 			if m.creationPending {
 				return m, nil
@@ -390,6 +407,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.pendingG = key == "g"
 		switch key {
+		case "D":
+			return m, m.openDelete()
 		case "n":
 			m.creationOpen = true
 			m.creation = newCreationForm()
@@ -492,6 +511,50 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.labelsReloadID = msg.id
 		m.labelsError = ""
 		return m, m.resumeWatch()
+	case deletePreviewMsg:
+		if !m.deleteOpen || !m.deletePending || msg.generation != m.deleteGeneration {
+			return m, nil
+		}
+		m.deletePending = false
+		if msg.err != nil {
+			m.deleteError = msg.err.Error()
+			return m, nil
+		}
+		if msg.confirm {
+			if !slices.Equal(m.deletePreview.relations, msg.preview.relations) || !slices.Equal(m.deletePreview.ids, msg.preview.ids) {
+				m.deletePreview = msg.preview
+				m.deleteInput, m.deleteStage = "", 0
+				m.deleteError = "Relationships changed; review the new impact and confirm the exact ID again."
+				return m, nil
+			}
+			m.deletePending = true
+			m.pauseWatch()
+			m.deleteWriting = true
+			deleter := m.loader.(issueDeleter)
+			id, approved, generation, ctx := m.deleteID, slices.Clone(msg.preview.ids), m.deleteGeneration, m.ctx
+			return m, func() tea.Msg {
+				return deletedMsg{generation: generation, err: deleter.Delete(ctx, id, approved)}
+			}
+		}
+		m.deletePreview = msg.preview
+		return m, nil
+	case deletedMsg:
+		if !m.deleteOpen || !m.deletePending || msg.generation != m.deleteGeneration {
+			return m, nil
+		}
+		m.deletePending = false
+		m.deleteWriting = false
+		if msg.err != nil {
+			m.deleteError = msg.err.Error() + " · inspect the issue before retrying; Esc closes."
+			m.deleteInput, m.deleteStage = "", 0
+			m.deletePreview = deletePreview{}
+			return m, m.resumeWatch()
+		}
+		m.deleteSaved = true
+		m.deleteInput = ""
+		m.deleteError = ""
+		m.closeMetadata()
+		return m, m.resumeWatch()
 	case editorExitMsg:
 		if !m.editing {
 			return m, nil
@@ -518,7 +581,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.resumeWatch()
 	case tea.MouseMsg:
-		if m.editing || m.searching || m.metadataOpen || m.creationOpen || m.labelsOpen {
+		if m.editing || m.searching || m.metadataOpen || m.creationOpen || m.labelsOpen || m.deleteOpen {
 			return m, nil
 		}
 		if m.statusArmed {
@@ -663,6 +726,30 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.creationReloadID = ""
 				}
 			}
+			if m.deleteOpen && m.deleteSaved {
+				if m.focusRootID != "" && m.focusRootID == m.deleteID {
+					m.focusRootID = ""
+					m.focusReturnScroll = 0
+					m.rows = buildTree(m.issues)
+					m.invalidateWatch()
+				}
+				for _, id := range []string{m.deleteNextID, m.deletePreviousID} {
+					for row := range m.rows {
+						if m.rows[row].Issue.ID == id {
+							m.selected = row
+							m.detailsScroll = 0
+							m.ensureSelectedVisible()
+							goto deletedReconciled
+						}
+					}
+				}
+				m.selected, m.detailsScroll = 0, 0
+				m.ensureSelectedVisible()
+			deletedReconciled:
+				id := m.deleteID
+				m.closeDelete()
+				m.feedback = "Issue " + printable(id) + " deleted; related issues retained."
+			}
 			if m.searching {
 				m.searchOrigin = m.selected
 				m.searchOriginScroll, m.searchOriginDetails = m.scroll, m.detailsScroll
@@ -674,6 +761,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		} else if m.creationReloadID != "" {
 			m.creationError = "Issue " + printable(m.creationReloadID) + " was created, but reload failed: " + msg.err.Error() + ". Press Enter to reload; do not create it again."
 			m.creationReloadID = ""
+		}
+		if msg.err != nil && m.deleteOpen && m.deleteSaved {
+			m.deleteError = "Issue " + printable(m.deleteID) + " was deleted, but reload failed: " + printable(msg.err.Error()) + ". Enter retries reload only; Esc closes to inspect."
 		}
 		if msg.err != nil && m.labelsReloadID != "" {
 			m.labelsError = "Labels were saved for " + printable(m.labelsReloadID) + ", but reload failed: " + msg.err.Error() + ". Enter retries reload; Esc closes."
@@ -1125,6 +1215,9 @@ func (m model) View() string {
 		return m.renderCreation()
 	}
 	view := m.renderPanels()
+	if m.deleteOpen {
+		return m.renderDelete(view)
+	}
 	if m.labelsOpen {
 		return m.renderLabels(view)
 	}
