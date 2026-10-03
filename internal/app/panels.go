@@ -91,7 +91,16 @@ func (m model) renderPanels() string {
 	issues, details := m.panelLayout()
 	heading := "Issues"
 	if m.focusRootID != "" {
-		heading += " · FOCUS " + printable(m.focusRootID) + " · watch off"
+		watch := "watch on"
+		switch {
+		case m.watchPaused:
+			watch = "watch paused"
+		case m.err != nil:
+			watch = "watch error"
+		case m.loadPending:
+			watch = "watch updating"
+		}
+		heading += " · FOCUS " + printable(m.focusRootID) + " · " + watch
 	}
 	issueLines := renderPanel(issues, heading, m.issueLines(issues.rows, issues.contentWidth()))
 	var lines []string
@@ -121,6 +130,12 @@ func (m model) renderPanels() string {
 					footer += fmt.Sprintf(" · %d matches", count)
 				}
 			}
+		} else if m.err != nil && m.hasLoaded {
+			label := "Reload failed: "
+			if m.focusRootID != "" {
+				label = "Watch refresh failed: "
+			}
+			footer = label + printable(m.err.Error()) + " · retrying while focused; r reload"
 		} else if m.feedback != "" {
 			footer = m.feedback
 		}
@@ -239,9 +254,9 @@ func highlightedField(text, query string, sensitive bool, color lipgloss.Color) 
 func (m model) issueLines(height, width int) []string {
 	lines := make([]string, 0, height)
 	switch {
-	case m.loading:
+	case m.loading && !m.hasLoaded:
 		return []string{m.spinner.View() + " Loading issues…"}
-	case m.err != nil:
+	case m.err != nil && !m.hasLoaded:
 		lines = strings.Split(ansi.Wrap("Could not load issues: "+printable(m.err.Error()), max(1, width), " "), "\n")
 		return append(lines, "Install bd and ensure it is on PATH.", "Open a beads project or run bd init there.", "Press r to retry.")
 	case len(m.rows) == 0:

@@ -20,15 +20,22 @@ show have different relationship schemas; do not decode them as one wire type.
 - In normal mode `f` focuses the selected issue and every descendant in its
   explicit parent tree; pressing `f` again restores the full tree while
   retaining the current selection and viewport when possible. The Issues
-  heading shows `FOCUS <root ID> · watch off` until live watching is added.
+  heading shows `FOCUS <root ID> · watch on` while focused, `watch updating`
+  during an asynchronous refresh, `watch error` after a failed refresh, or
+  `watch paused` while an external editor owns the terminal. Focus polls the
+  full supported `bd` issue list once per second; only one load can be in
+  flight. Changes to status, description, creation, deletion and parentage
+  reconcile selection/details by ID. Removing the focused root returns to the
+  full tree. Failed polls keep the last good issue set and show an error while
+  subsequent polls retry. Exiting focus stops polling; editor handoff pauses
+  and resumes with a new generation so older responses cannot overwrite it.
   `/`, `n`, and `N` operate on the visible focused rows; typing `f` in the
   search prompt enters search text rather than changing scope. Within focus,
   `@` follows visible parents; at the focused root it exits focus and selects
   its parent if that parent exists. A root with no parent, or a missing parent,
   stays focused with explanatory feedback. `f` exits regardless.
 - Other epic defaults remain **provisional**, not confirmed requirements:
-  `d`/`u` scroll half a viewport; two-second watch freshness; initial
-  editable fields title/description.
+  `d`/`u` scroll half a viewport; initial editable fields title/description.
 - Started time must come from `started_at`, never status, `updated_at`, edge
   creation time, or issue ID. Absence means **Not available**.
 - Initial inspection performed no live mutations, tests, commits, pushes, or

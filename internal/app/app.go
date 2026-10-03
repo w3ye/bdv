@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -47,8 +48,14 @@ func Run(ctx context.Context, loader Loader, options ...tea.ProgramOption) error
 }
 
 type loadedMsg struct {
-	issues []beads.Issue
-	err    error
+	issues     []beads.Issue
+	err        error
+	generation uint64
+}
+
+type watchTickMsg struct {
+	generation uint64
+	id         uint64
 }
 
 type model struct {
@@ -58,14 +65,20 @@ type model struct {
 	spinner             spinner.Model
 	issues              []beads.Issue
 	rows                []treeRow
+	hasLoaded           bool
+	loadPending         bool
+	loadCancel          context.CancelFunc
+	pendingReload       bool
+	watchGeneration     uint64
+	watchTickPending    bool
+	watchTickID         uint64
+	watchPaused         bool
 	focusRootID         string
 	focusReturnScroll   int
 	selected            int
 	scroll              int
 	detailsScroll       int
 	detailsCache        *detailRenderCache
-	reloadSelection     string
-	reloadDetailsScroll int
 	feedback            string
 	searching           bool
 	searchInput         string
@@ -83,7 +96,7 @@ type model struct {
 
 func newModel(ctx context.Context, loader Loader) model {
 	s := spinner.New(spinner.WithSpinner(spinner.Dot))
-	return model{ctx: ctx, loader: loader, spinner: s, loading: true, width: 80, height: 24, detailsCache: new(detailRenderCache)}
+	return model{ctx: ctx, loader: loader, spinner: s, loading: true, loadPending: true, width: 80, height: 24, detailsCache: new(detailRenderCache)}
 }
 
 func (m model) Init() tea.Cmd {
@@ -94,12 +107,68 @@ func (m model) Init() tea.Cmd {
 }
 
 func (m model) load() tea.Cmd {
+	return m.loadWithContext(m.ctx)
+}
+
+func (m model) loadWithContext(ctx context.Context) tea.Cmd {
 	// Constructing the command never invokes the CLI. Bubble Tea executes it
 	// outside Init/Update, leaving keyboard and resize events responsive.
+	generation := m.watchGeneration
 	return func() tea.Msg {
-		issues, err := m.loader.Load(m.ctx)
-		return loadedMsg{issues: issues, err: err}
+		issues, err := m.loader.Load(ctx)
+		return loadedMsg{issues: issues, err: err, generation: generation}
 	}
+}
+
+func (m *model) startLoad() tea.Cmd {
+	ctx, cancel := context.WithCancel(m.ctx)
+	m.loadCancel = cancel
+	m.loadPending = true
+	return m.loadWithContext(ctx)
+}
+
+// Only one timer is scheduled at a time. A tick schedules its successor rather
+// than starting an independent loop; generation tags retire old scope timers.
+func (m *model) scheduleWatch() tea.Cmd {
+	if m.focusRootID == "" || m.watchPaused || m.quitting || m.watchTickPending || m.ctx.Err() != nil {
+		return nil
+	}
+	m.watchTickPending = true
+	m.watchTickID++
+	generation, id := m.watchGeneration, m.watchTickID
+	return tea.Tick(time.Second, func(time.Time) tea.Msg {
+		return watchTickMsg{generation: generation, id: id}
+	})
+}
+
+func (m *model) invalidateWatch() {
+	m.watchGeneration++
+	m.watchTickPending = false
+	if m.loadPending && m.loadCancel != nil {
+		m.loadCancel()
+	}
+}
+
+// pauseWatch prevents refreshes while another process owns the terminal.
+// resumeWatch starts a new generation so editor-era results cannot replace it.
+func (m *model) pauseWatch() {
+	m.watchPaused = true
+	m.pendingReload = false
+	m.invalidateWatch()
+}
+
+func (m *model) resumeWatch() tea.Cmd {
+	m.watchPaused = false
+	m.invalidateWatch()
+	if m.ctx.Err() != nil {
+		return nil
+	}
+	if m.loadPending {
+		m.pendingReload = true
+		return m.scheduleWatch()
+	}
+	m.loading = !m.hasLoaded
+	return tea.Batch(m.startLoad(), m.scheduleWatch(), m.spinner.Tick)
 }
 
 func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -111,6 +180,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		key := msg.String()
 		if key == "ctrl+c" {
 			m.quitting = true
+			m.invalidateWatch()
 			return m, tea.Quit
 		}
 		if m.searching {
@@ -119,6 +189,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		if key == "q" {
 			m.quitting = true
+			m.invalidateWatch()
 			return m, tea.Quit
 		}
 		if key == "/" {
@@ -148,27 +219,32 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.selectRow(len(m.rows) - 1)
 		case "f":
 			m.toggleFocus()
+			return m, m.scheduleWatch()
 		case "@":
 			m.jumpToParent()
+			return m, m.scheduleWatch()
 		case "n":
 			m.nextMatch(1)
 		case "N":
 			m.nextMatch(-1)
 		case "r":
-			if !m.loading {
-				m.reloadSelection = m.selectedID()
-				m.reloadDetailsScroll = m.detailsScroll
-				m.loading, m.err, m.issues, m.rows = true, nil, nil, nil
-				m.selected, m.scroll, m.detailsScroll = 0, 0, 0
+			if !m.watchPaused {
+				m.invalidateWatch()
 				m.feedback = ""
-				return m, tea.Batch(m.load(), m.spinner.Tick)
+				m.err = nil
+				if m.loadPending {
+					m.pendingReload = true
+					return m, m.scheduleWatch()
+				}
+				m.loading = !m.hasLoaded
+				return m, tea.Batch(m.startLoad(), m.scheduleWatch(), m.spinner.Tick)
 			}
 		}
 	case tea.MouseMsg:
 		if m.searching {
 			return m, nil
 		}
-		if msg.Action == tea.MouseActionMotion && !m.loading && m.err == nil {
+		if msg.Action == tea.MouseActionMotion && !m.loading && (m.err == nil || m.hasLoaded) {
 			x, y, width, height := m.issueViewport()
 			if msg.X >= x && msg.X < x+width && msg.Y >= y && msg.Y < y+height {
 				row := m.visibleIssueStart() + msg.Y - y
@@ -181,14 +257,45 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = max(1, msg.Width), max(1, msg.Height)
 		m.ensureSelectedVisible()
 		m.clampDetailsScroll()
+	case watchTickMsg:
+		if msg.generation != m.watchGeneration || msg.id != m.watchTickID || !m.watchTickPending || m.focusRootID == "" || m.watchPaused || m.ctx.Err() != nil {
+			return m, nil
+		}
+		m.watchTickPending = false
+		tick := m.scheduleWatch()
+		if m.loadPending {
+			return m, tick
+		}
+		return m, tea.Batch(m.startLoad(), tick)
 	case loadedMsg:
+		if !m.loadPending {
+			return m, nil
+		}
+		m.loadPending = false
+		if m.loadCancel != nil {
+			m.loadCancel()
+			m.loadCancel = nil
+		}
+		if m.pendingReload && !m.watchPaused && m.ctx.Err() == nil {
+			m.pendingReload = false
+			return m, tea.Batch(m.startLoad(), m.scheduleWatch(), m.spinner.Tick)
+		}
+		if msg.generation != m.watchGeneration || m.watchPaused || m.ctx.Err() != nil {
+			return m, nil
+		}
 		m.loading, m.err = false, msg.err
-		m.reconcileIssues(msg.issues)
-		m.reloadSelection, m.reloadDetailsScroll = "", 0
-		if m.searching {
-			m.searchOrigin = m.selected
-			m.searchOriginScroll, m.searchOriginDetails = m.scroll, m.detailsScroll
-			m.previewSearch()
+		if msg.err == nil {
+			m.hasLoaded = true
+			wasFocused := m.focusRootID != ""
+			m.reconcileIssues(msg.issues)
+			if wasFocused && m.focusRootID == "" {
+				m.invalidateWatch()
+			}
+			if m.searching {
+				m.searchOrigin = m.selected
+				m.searchOriginScroll, m.searchOriginDetails = m.scroll, m.detailsScroll
+				m.previewSearch()
+			}
 		}
 	case spinner.TickMsg:
 		if m.loading {
@@ -202,12 +309,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 // reconcileIssues rebuilds the current scope from a fresh successful issue
 // set, preserving selection and scroll by issue ID rather than row index.
-// Reload provides its saved selection while watching can call this directly.
 func (m *model) reconcileIssues(issues []beads.Issue) {
 	selectedID, detailsScroll := m.selectedID(), m.detailsScroll
-	if m.reloadSelection != "" {
-		selectedID, detailsScroll = m.reloadSelection, m.reloadDetailsScroll
-	}
 	m.issues = issues
 	m.rebuildRows()
 	m.selected, m.detailsScroll = 0, 0
@@ -265,7 +368,7 @@ func focusedRows(full []treeRow, root int) []treeRow {
 }
 
 func (m *model) toggleFocus() {
-	if m.loading || m.err != nil {
+	if m.loading || (m.err != nil && !m.hasLoaded) {
 		return
 	}
 	if m.focusRootID != "" {
@@ -276,6 +379,7 @@ func (m *model) toggleFocus() {
 		m.feedback = "No issue selected to focus."
 		return
 	}
+	m.invalidateWatch()
 	m.focusRootID = m.selectedID()
 	m.focusReturnScroll = m.scroll
 	m.rebuildRows()
@@ -288,6 +392,7 @@ func (m *model) toggleFocus() {
 func (m *model) exitFocus(selectedID string) {
 	offset := m.selected - m.visibleIssueStart()
 	previousID, rootID := m.selectedID(), m.focusRootID
+	m.invalidateWatch()
 	m.focusRootID = ""
 	m.rows = buildTree(m.issues)
 	index, found := 0, false

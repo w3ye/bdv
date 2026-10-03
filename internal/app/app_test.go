@@ -365,12 +365,13 @@ func TestSelectionNavigationAndReload(t *testing.T) {
 		t.Fatal("reload was not scheduled")
 	}
 	m = updated.(model)
-	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{issues[3], issues[0], issues[1], issues[2]}})
+	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{issues[3], issues[0], issues[1], issues[2]}, generation: m.watchGeneration})
 	m = updated.(model)
 	if m.selectedID() != "d" || m.visibleIssueStart() != m.selected {
 		t.Fatalf("reload lost selected ID or visibility: %s scroll=%d", m.selectedID(), m.scroll)
 	}
-	updated, _ = m.Update(loadedMsg{issues: issues[:3]})
+	m = navigate(m, "r")
+	updated, _ = m.Update(loadedMsg{issues: issues[:3], generation: m.watchGeneration})
 	if updated.(model).selectedID() != "a" {
 		t.Fatal("missing selection did not fall back to first row")
 	}
@@ -418,7 +419,7 @@ func TestFocusSubtreeSelectionSearchAndParent(t *testing.T) {
 		{"d", 1, []bool{false}, true},
 		{"e", 2, []bool{false, false}, true},
 	})
-	if m.focusRootID != "b" || m.selectedID() != "b" || !strings.Contains(m.View(), "FOCUS b · watch off") {
+	if m.focusRootID != "b" || m.selectedID() != "b" || !strings.Contains(m.View(), "FOCUS b · watch on") {
 		t.Fatalf("focus badge or selection missing: %s", m.View())
 	}
 	m = navigate(m, "/")
@@ -512,19 +513,19 @@ func TestFocusLeafMissingParentAndReload(t *testing.T) {
 	m = navigate(m, "f") // b and c
 	m = navigate(m, "j") // c
 	m = navigate(m, "r")
-	updated, _ := m.Update(loadedMsg{issues: []beads.Issue{{ID: "c", Parent: "b"}, {ID: "b", Parent: "a"}, {ID: "a"}}})
+	updated, _ := m.Update(loadedMsg{issues: []beads.Issue{{ID: "c", Parent: "b"}, {ID: "b", Parent: "a"}, {ID: "a"}}, generation: m.watchGeneration})
 	m = updated.(model)
 	if m.focusRootID != "b" || m.selectedID() != "c" || len(m.rows) != 2 {
 		t.Fatalf("reload lost focused selection: %+v", m)
 	}
 	m = navigate(m, "r")
-	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{{ID: "b", Parent: "a"}, {ID: "a"}}})
+	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{{ID: "b", Parent: "a"}, {ID: "a"}}, generation: m.watchGeneration})
 	m = updated.(model)
 	if m.focusRootID != "b" || m.selectedID() != "b" || len(m.rows) != 1 {
 		t.Fatalf("deleted descendant should select focused root: %+v", m)
 	}
 	m = navigate(m, "r")
-	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{{ID: "a"}, {ID: "z"}}})
+	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{{ID: "a"}, {ID: "z"}}, generation: m.watchGeneration})
 	m = updated.(model)
 	if m.focusRootID != "" || m.selectedID() != "a" || len(m.rows) != 2 || !strings.Contains(m.View(), "Focused issue is no longer") {
 		t.Fatalf("missing focus root did not restore full scope: %+v", m)
@@ -558,6 +559,224 @@ func TestFocusedIssueReconciliationRetainsSelectionAndViewport(t *testing.T) {
 	m.reconcileIssues([]beads.Issue{{ID: "a"}, {ID: "b", Parent: "a"}, {ID: "z"}})
 	if m.focusRootID != "b" || m.selectedID() != "b" || m.detailsScroll != 0 {
 		t.Fatalf("removed selection did not fall back to root: %+v", m)
+	}
+}
+
+// Deliver a scheduled timer without sleeping, and return only the asynchronous
+// load command; the other batch member is the next one-second watch timer.
+func nextWatchLoad(t *testing.T, m model) (model, tea.Cmd) {
+	t.Helper()
+	updated, cmd := m.Update(watchTickMsg{generation: m.watchGeneration, id: m.watchTickID})
+	m = updated.(model)
+	if cmd == nil || !m.loadPending || !m.watchTickPending {
+		t.Fatalf("watch tick did not queue a load and successor timer: %+v", m)
+	}
+	batch, ok := cmd().(tea.BatchMsg)
+	if !ok || len(batch) != 2 {
+		t.Fatalf("watch tick did not return load and timer: %T", cmd())
+	}
+	return m, batch[0]
+}
+
+func TestWatchReconcilesChangesAndRetriesWithoutLosingData(t *testing.T) {
+	long := strings.Repeat("details\n\n", 30)
+	initial := []beads.Issue{
+		{ID: "a"}, {ID: "b", Parent: "a", Status: "open", Description: long},
+		{ID: "z"},
+	}
+	m := navigationModel(initial)
+	m.loader = loaderFunc(func(context.Context) ([]beads.Issue, error) {
+		return nil, nil
+	})
+	m = navigate(m, "f")
+	m = navigate(m, "j")
+	m.detailsScroll = 3
+	changed := []beads.Issue{
+		{ID: "z"}, {ID: "b", Parent: "a", Status: "closed", Description: long + "new"},
+		{ID: "c", Parent: "a", Title: "created"}, {ID: "a"},
+	}
+	m.loader = loaderFunc(func(context.Context) ([]beads.Issue, error) { return changed, nil })
+	m, load := nextWatchLoad(t, m)
+	if !strings.Contains(m.View(), "watch updating") || m.selectedID() != "b" {
+		t.Fatalf("poll blocked navigation or cleared good data: %s", m.View())
+	}
+	updated, _ := m.Update(load())
+	m = updated.(model)
+	if m.selectedID() != "b" || m.detailsScroll != 3 || len(m.rows) != 3 ||
+		m.rows[1].Issue.Status != "closed" || !strings.HasSuffix(m.rows[1].Issue.Description, "new") {
+		t.Fatalf("watch did not reconcile changed status, description and new child: %+v", m)
+	}
+	m.loader = loaderFunc(func(context.Context) ([]beads.Issue, error) { return nil, errors.New("bd temporarily unavailable") })
+	m, load = nextWatchLoad(t, m)
+	updated, _ = m.Update(load())
+	m = updated.(model)
+	if !strings.Contains(m.View(), "Watch refresh failed: bd temporarily unavailable") ||
+		m.selectedID() != "b" || len(m.rows) != 3 || !strings.Contains(m.View(), "watch error") {
+		t.Fatalf("failed watch lost last successful tree or hid the error: %s", m.View())
+	}
+	m = navigate(m, "j") // error does not block browsing
+	if m.selectedID() != "c" {
+		t.Fatalf("watch failure prevented selection: %s", m.selectedID())
+	}
+	reparented := []beads.Issue{
+		{ID: "a"}, {ID: "b", Parent: "z", Status: "in_progress"},
+		{ID: "c", Parent: "a", Title: "created"}, {ID: "z"},
+	}
+	m.loader = loaderFunc(func(context.Context) ([]beads.Issue, error) { return reparented, nil })
+	m, load = nextWatchLoad(t, m)
+	updated, _ = m.Update(load())
+	m = updated.(model)
+	if m.selectedID() != "c" || len(m.rows) != 2 || m.err != nil {
+		t.Fatalf("retry did not remove reparented child and retain selected ID: %+v", m)
+	}
+	m.loader = loaderFunc(func(context.Context) ([]beads.Issue, error) {
+		return []beads.Issue{{ID: "z"}, {ID: "b", Parent: "z"}}, nil
+	})
+	m, load = nextWatchLoad(t, m)
+	updated, _ = m.Update(load())
+	m = updated.(model)
+	if m.focusRootID != "" || m.watchTickPending || m.selectedID() != "z" || len(m.rows) != 2 ||
+		!strings.Contains(m.View(), "Focused issue is no longer") {
+		t.Fatalf("deleted root did not restore usable full tree: %+v", m)
+	}
+}
+
+func TestWatchInFlightScopeReloadPauseAndCancellation(t *testing.T) {
+	m := navigationModel([]beads.Issue{{ID: "a"}, {ID: "b", Parent: "a"}})
+	started := make(chan context.Context, 3)
+	m.loader = loaderFunc(func(ctx context.Context) ([]beads.Issue, error) {
+		started <- ctx
+		<-ctx.Done()
+		return []beads.Issue{{ID: "stale"}}, ctx.Err()
+	})
+	m = navigate(m, "f")
+	m, load := nextWatchLoad(t, m)
+	firstGeneration, firstTick := m.watchGeneration, m.watchTickID
+	firstResult := make(chan tea.Msg, 1)
+	go func() { firstResult <- load() }()
+	var firstCtx context.Context
+	select {
+	case firstCtx = <-started:
+	case <-time.After(time.Second):
+		t.Fatal("first poll did not start")
+	}
+	updated, cmd := m.Update(watchTickMsg{generation: firstGeneration, id: firstTick - 1})
+	m = updated.(model)
+	if cmd != nil || !m.loadPending || !m.watchTickPending {
+		t.Fatal("duplicate tick scheduled another load")
+	}
+	updated, cmd = m.Update(watchTickMsg{generation: firstGeneration, id: firstTick})
+	m = updated.(model)
+	if cmd == nil || !m.loadPending || m.watchTickID != firstTick+1 {
+		t.Fatal("next tick while loading did not keep one pending timer and one load")
+	}
+	updated, cmd = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	m = updated.(model)
+	if cmd == nil || !m.pendingReload || !m.loadPending {
+		t.Fatal("manual reload did not queue behind the in-flight load")
+	}
+	select {
+	case <-firstCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("manual reload did not cancel in-flight bd request")
+	}
+	var stale tea.Msg
+	select {
+	case stale = <-firstResult:
+	case <-time.After(time.Second):
+		t.Fatal("canceled poll did not finish")
+	}
+	updated, cmd = m.Update(stale)
+	m = updated.(model)
+	if m.selectedID() != "a" || len(m.rows) != 2 || !m.loadPending {
+		t.Fatalf("stale poll overwrote current selection or lost queued reload: %+v", m)
+	}
+	batch := cmd().(tea.BatchMsg)
+	secondResult := make(chan tea.Msg, 1)
+	go func() { secondResult <- batch[0]() }()
+	secondCtx := <-started
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'f'}})
+	m = updated.(model)
+	select {
+	case <-secondCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("exit from focus did not cancel in-flight load")
+	}
+	updated, _ = m.Update(<-secondResult)
+	m = updated.(model)
+	if m.focusRootID != "" || m.loadPending || len(m.rows) != 2 || m.err != nil {
+		t.Fatalf("late response after focus exit corrupted full view: %+v", m)
+	}
+	updated, cmd = m.Update(watchTickMsg{generation: firstGeneration, id: firstTick})
+	if cmd != nil || updated.(model).loadPending {
+		t.Fatal("retired scope ticker scheduled a poll")
+	}
+	m = navigate(m, "f")
+	updated, cmd = m.Update(watchTickMsg{generation: firstGeneration, id: firstTick})
+	m = updated.(model)
+	if cmd != nil || !m.watchTickPending || m.focusRootID != "a" {
+		t.Fatal("old generation timer survived reentering focus")
+	}
+	m.pauseWatch()
+	if !strings.Contains(m.View(), "watch paused") || m.watchTickPending {
+		t.Fatalf("editor handoff left watch timer active: %+v", m)
+	}
+	updated, cmd = m.Update(watchTickMsg{generation: m.watchGeneration, id: m.watchTickID})
+	if cmd != nil || updated.(model).loadPending {
+		t.Fatal("paused watch scheduled a poll")
+	}
+	m = updated.(model)
+	cmd = m.resumeWatch()
+	if cmd == nil || !m.watchTickPending || !m.loadPending {
+		t.Fatal("resuming watch did not restart polling in a new generation")
+	}
+	resumed := cmd().(tea.BatchMsg)
+	thirdResult := make(chan tea.Msg, 1)
+	go func() { thirdResult <- resumed[0]() }()
+	thirdCtx := <-started
+	m.pauseWatch()
+	select {
+	case <-thirdCtx.Done():
+	case <-time.After(time.Second):
+		t.Fatal("editor pause did not cancel active poll")
+	}
+	updated, _ = m.Update(<-thirdResult)
+	m = updated.(model)
+	if len(m.rows) != 2 || m.selectedID() != "a" || m.err != nil {
+		t.Fatalf("editor-era result replaced good data: %+v", m)
+	}
+}
+
+func TestWatchResumeRefreshesFullViewAndCanceledContextStopsPolls(t *testing.T) {
+	m := navigationModel([]beads.Issue{{ID: "a", Title: "before"}})
+	m.loader = loaderFunc(func(context.Context) ([]beads.Issue, error) {
+		return []beads.Issue{{ID: "a", Title: "after editor"}}, nil
+	})
+	m.pauseWatch()
+	cmd := m.resumeWatch()
+	if cmd == nil || !m.loadPending || m.watchTickPending {
+		t.Fatal("resuming in full view did not refresh exactly once")
+	}
+	batch := cmd().(tea.BatchMsg)
+	updated, _ := m.Update(batch[0]())
+	m = updated.(model)
+	if m.focusRootID != "" || m.rows[0].Issue.Title != "after editor" || m.loadPending {
+		t.Fatalf("full view did not reconcile editor changes: %+v", m)
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	calls := 0
+	m = newModel(ctx, loaderFunc(func(context.Context) ([]beads.Issue, error) {
+		calls++
+		return nil, nil
+	}))
+	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{{ID: "a"}}})
+	m = navigate(updated.(model), "f")
+	cancel()
+	updated, cmd = m.Update(watchTickMsg{generation: m.watchGeneration, id: m.watchTickID})
+	m = updated.(model)
+	if cmd != nil || calls != 0 || m.scheduleWatch() != nil || m.resumeWatch() != nil {
+		t.Fatal("canceled program context restarted polling")
 	}
 }
 
@@ -646,7 +865,7 @@ func TestDetailsViewportNavigationAndRefresh(t *testing.T) {
 		t.Fatal("reload did not start")
 	}
 	m = updated.(model)
-	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{issues[1], issues[0]}})
+	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{issues[1], issues[0]}, generation: m.watchGeneration})
 	m = updated.(model)
 	if m.selectedID() != initial || m.detailsScroll != limit-want {
 		t.Fatalf("same-issue refresh lost position: issue=%s offset=%d", m.selectedID(), m.detailsScroll)
@@ -654,7 +873,7 @@ func TestDetailsViewportNavigationAndRefresh(t *testing.T) {
 	shortened := []beads.Issue{{ID: "a", Description: "Short."}, issues[1]}
 	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
 	m = updated.(model)
-	updated, _ = m.Update(loadedMsg{issues: shortened})
+	updated, _ = m.Update(loadedMsg{issues: shortened, generation: m.watchGeneration})
 	m = updated.(model)
 	if m.detailsScroll != 0 || m.selectedID() != "a" {
 		t.Fatalf("shorter refreshed issue did not clamp: offset=%d issue=%s", m.detailsScroll, m.selectedID())
@@ -944,7 +1163,8 @@ func TestSearchSmartCaseLiteralScopedAndBoundaries(t *testing.T) {
 	if !m.searching || m.searchInput != "id" || !strings.Contains(m.View(), "/id") {
 		t.Fatalf("resize lost search prompt: %s", m.View())
 	}
-	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{{ID: "new", Title: "id updated"}}})
+	m.startLoad() // a request already in flight when search opens
+	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{{ID: "new", Title: "id updated"}}, generation: m.watchGeneration})
 	m = updated.(model)
 	if m.selectedID() != "new" || len(m.searchMatches("id")) != 1 {
 		t.Fatalf("load failed to recompute search for new rows: %+v", m)
