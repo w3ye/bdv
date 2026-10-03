@@ -105,6 +105,13 @@ when malformed data contains a parent cycle, the smallest-ID member becomes a
 root and the other relations remain visible. Rows carry depth, last-sibling,
 and ancestor-continuation flags for rendering indentation and branch guides.
 
+The Details panel shows the selected issue's ID/title and textual type, status,
+and priority above the complete `description`. It renders Markdown through
+Glamour at the available panel width, reflows on resize, and shows a clear
+empty-description message. Issue text cannot inject terminal controls; very
+narrow panels fall back to wrapped plain Markdown. The wrapped lines remain
+available for independent Details scrolling.
+
 ### List: edge records
 
 This is a field-selected excerpt of a genuine row from

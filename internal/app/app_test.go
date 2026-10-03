@@ -700,3 +700,76 @@ func TestProgramSearchInteraction(t *testing.T) {
 		t.Fatal("interactive search program did not quit")
 	}
 }
+
+func TestDetailsMarkdownReflowsAndFollowsSelection(t *testing.T) {
+	priority := 2
+	first := beads.Issue{
+		ID: "first", Title: "Markdown", IssueType: "feature", Status: "in_progress", Priority: &priority,
+		Description: "# Overview\n\nA **strong** and *emphasized* [link](https://example.com/a).\n\n" +
+			"- alpha\n- beta\n\n> A quoted thought.\n\n```go\nfmt.Println(\"hello\")\n```\n\n" +
+			"| Name | Value |\n| --- | --- |\n| one | two |\n\n" +
+			"final words that will wrap across the panel on a narrow window",
+	}
+	m := navigationModel([]beads.Issue{first, {ID: "second", Title: "Other", Description: "A different description."}})
+	m.width, m.height = 120, 38
+	_, details := m.panelLayout()
+	wide := m.detailContent(details.contentWidth())
+	plain := ansi.Strip(strings.Join(wide, "\n"))
+	for _, want := range []string{"first · Markdown", "Type: feature", "Status: in_progress", "Priority: P2",
+		"Overview", "strong", "emphasized", "example.com/a", "alpha", "beta", "A quoted thought",
+		"fmt.Println", "Name", "Value", "one", "two", "final words"} {
+		if !strings.Contains(plain, want) {
+			t.Errorf("Markdown content missing %q: %q", want, plain)
+		}
+	}
+	for _, line := range wide {
+		if lipgloss.Width(line) > details.contentWidth() {
+			t.Errorf("Markdown exceeded panel width %d: %q (%d cells)", details.contentWidth(), line, lipgloss.Width(line))
+		}
+	}
+	cached := m.detailsCache.lines
+	if len(cached) == 0 || &cached[0] != &m.detailContent(details.contentWidth())[0] {
+		t.Fatal("identical render did not reuse lines across Views")
+	}
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 65, Height: 38})
+	m = updated.(model)
+	_, details = m.panelLayout()
+	narrow := m.detailContent(details.contentWidth())
+	if len(narrow) <= len(wide) || !strings.Contains(ansi.Strip(strings.Join(narrow, "\n")), "final words") {
+		t.Fatalf("resize did not reflow full Markdown: wide=%d narrow=%d", len(wide), len(narrow))
+	}
+	for _, line := range narrow {
+		if lipgloss.Width(line) > details.contentWidth() {
+			t.Errorf("narrow Markdown exceeded panel width %d: %q", details.contentWidth(), line)
+		}
+	}
+	m = navigate(m, "j")
+	if got := ansi.Strip(strings.Join(m.detailContent(details.contentWidth()), "\n")); !strings.Contains(got, "A different description.") || strings.Contains(got, "Overview") {
+		t.Fatalf("selection displayed stale content: %q", got)
+	}
+	m = navigate(m, "k")
+	if got := ansi.Strip(strings.Join(m.detailContent(details.contentWidth()), "\n")); !strings.Contains(got, "Overview") || strings.Contains(got, "A different description.") {
+		t.Fatalf("rapid reselection displayed stale content: %q", got)
+	}
+}
+
+func TestDetailsEmptyNarrowAndUntrustedControls(t *testing.T) {
+	m := navigationModel([]beads.Issue{
+		{ID: "a", Title: "Empty", Description: " \n "},
+		{ID: "b\x1b[2J", Title: "Unsafe", Description: "# Safe\n\nText \x1b[2J &#27;[2J and \x07 bell.\n\n- item"},
+	})
+	if got := strings.Join(m.detailContent(28), "\n"); !strings.Contains(got, "No description provided.") {
+		t.Fatalf("empty description state: %q", got)
+	}
+	m = navigate(m, "j")
+	for _, width := range []int{28, 8, 1} {
+		got := strings.Join(m.detailContent(width), "\n")
+		if strings.Contains(got, "\x1b[2J") || strings.ContainsRune(got, '\x07') || strings.Contains(got, "\x1b]") {
+			t.Fatalf("unsafe escape rendered at width %d: %q", width, got)
+		}
+		plain := strings.ReplaceAll(ansi.Strip(got), "\n", "")
+		if !strings.Contains(plain, "Safe") || !strings.Contains(plain, "item") {
+			t.Fatalf("narrow description lost content at width %d: %q", width, got)
+		}
+	}
+}

@@ -61,6 +61,7 @@ type model struct {
 	selected            int
 	scroll              int
 	detailsScroll       int
+	detailsCache        *detailRenderCache
 	reloadSelection     string
 	feedback            string
 	searching           bool
@@ -79,7 +80,7 @@ type model struct {
 
 func newModel(ctx context.Context, loader Loader) model {
 	s := spinner.New(spinner.WithSpinner(spinner.Dot))
-	return model{ctx: ctx, loader: loader, spinner: s, loading: true, width: 80, height: 24}
+	return model{ctx: ctx, loader: loader, spinner: s, loading: true, width: 80, height: 24, detailsCache: new(detailRenderCache)}
 }
 
 func (m model) Init() tea.Cmd {

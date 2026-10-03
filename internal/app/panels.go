@@ -4,8 +4,11 @@ import (
 	"fmt"
 	"strings"
 	"unicode"
+	"unicode/utf8"
 
 	"bdv/internal/beads"
+	"github.com/charmbracelet/glamour"
+	"github.com/charmbracelet/glamour/styles"
 	"github.com/charmbracelet/lipgloss"
 	"github.com/charmbracelet/x/ansi"
 )
@@ -89,7 +92,7 @@ func (m model) renderPanels() string {
 	issueLines := renderPanel(issues, "Issues", m.issueLines(issues.rows, issues.contentWidth()))
 	var lines []string
 	if details.width > 0 {
-		detailLines := renderPanel(details, "Details", m.detailLines(details.rows))
+		detailLines := renderPanel(details, "Details", m.detailLines(details.rows, details.contentWidth()))
 		for i := range issueLines {
 			lines = append(lines, issueLines[i]+" "+detailLines[i])
 		}
@@ -265,7 +268,18 @@ func (m model) issueLines(height, width int) []string {
 	return lines
 }
 
-func (m model) detailLines(height int) []string {
+// detailRenderCache is shared across model copies, so spinner ticks and repeated
+// Views do not parse Markdown again. Keying on the complete source also handles
+// reloads which retain an ID but change its description or metadata.
+type detailRenderCache struct {
+	issue beads.Issue
+	width int
+	lines []string
+}
+
+// detailContent exposes the entire wrapped document before viewport clipping;
+// Details scrolling uses these exact terminal lines.
+func (m model) detailContent(width int) []string {
 	if m.loading {
 		return []string{"Waiting for issues…"}
 	}
@@ -276,14 +290,109 @@ func (m model) detailLines(height int) []string {
 	if issue == nil {
 		return []string{"Select an issue to view details."}
 	}
-	typeName := printable(issue.IssueType)
+	if cache := m.detailsCache; cache != nil && cache.lines != nil && cache.width == width &&
+		cache.issue.ID == issue.ID && cache.issue.Title == issue.Title &&
+		cache.issue.Description == issue.Description && cache.issue.Status == issue.Status &&
+		cache.issue.IssueType == issue.IssueType && samePriority(cache.issue.Priority, issue.Priority) {
+		return cache.lines
+	}
+	typeName, status := printable(issue.IssueType), printable(issue.Status)
 	if typeName == "" {
 		typeName = "unknown"
 	}
-	lines := []string{printable(issue.ID) + " · " + printable(issue.Title), "", "Status: " + printable(issue.Status), "Type: " + typeName, "Priority: " + priority(*issue)}
-	if issue.Description != "" {
-		lines = append(lines, "", "Description: "+printable(issue.Description))
+	if status == "" {
+		status = "unknown"
 	}
+	lines := strings.Split(ansi.Wrap(printable(issue.ID)+" · "+printable(issue.Title), max(1, width), " "), "\n")
+	lines = append(lines, strings.Split(ansi.Wrap("Type: "+typeName+" · Status: "+status+" · Priority: "+priority(*issue), max(1, width), " "), "\n")...)
+	lines = append(lines, "")
+	description := safeMarkdown(issue.Description)
+	if strings.TrimSpace(description) == "" {
+		lines = append(lines, "No description provided.")
+	} else if width < 12 {
+		// Glamour's list/table/code indents cannot fit in a few columns.
+		lines = append(lines, strings.Split(ansi.Wrap(description, max(1, width), " "), "\n")...)
+	} else {
+		style := styles.DarkStyleConfig
+		zero := uint(0)
+		style.Document.Margin = &zero
+		style.CodeBlock.Margin = &zero
+		renderer, err := glamour.NewTermRenderer(glamour.WithStyles(style), glamour.WithWordWrap(width))
+		if err == nil {
+			var rendered string
+			rendered, err = renderer.Render(description)
+			if err == nil {
+				rendered = strings.Trim(rendered, "\n")
+				lines = append(lines, strings.Split(safeRenderedMarkdown(rendered), "\n")...)
+			}
+		}
+		if err != nil {
+			lines = append(lines, strings.Split(ansi.Wrap(description, width, " "), "\n")...)
+		}
+	}
+	if cache := m.detailsCache; cache != nil {
+		*cache = detailRenderCache{issue: *issue, width: width, lines: lines}
+	}
+	return lines
+}
+
+func samePriority(a, b *int) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func (m model) detailLines(height, width int) []string {
+	lines := m.detailContent(width)
 	start := min(max(0, m.detailsScroll), max(0, len(lines)-height))
 	return lines[start:]
+}
+
+// Keep Markdown line structure while replacing arbitrary terminal controls.
+// Format controls also include bidi overrides that could spoof issue text.
+func safeMarkdown(text string) string {
+	return strings.Map(func(r rune) rune {
+		if r == '\n' {
+			return r
+		}
+		if unicode.IsControl(r) || unicode.In(r, unicode.Cf) {
+			return ' '
+		}
+		return r
+	}, text)
+}
+
+// Glamour emits SGR for its styles. Keep only well-formed numeric SGRs and
+// printable text: decoded Markdown entities/HTML must not inject OSC, cursor
+// commands, or escape controls after source sanitization.
+func safeRenderedMarkdown(text string) string {
+	var out strings.Builder
+	out.Grow(len(text))
+	for i := 0; i < len(text); {
+		if text[i] == '\x1b' {
+			end := i + 1
+			if end < len(text) && text[end] == '[' {
+				end++
+				for end < len(text) && (text[end] >= '0' && text[end] <= '9' || text[end] == ';') {
+					end++
+				}
+				if end < len(text) && text[end] == 'm' {
+					out.WriteString(text[i : end+1])
+					i = end + 1
+					continue
+				}
+			}
+			i++
+			continue
+		}
+		r, size := utf8.DecodeRuneInString(text[i:])
+		if r == '\n' || !unicode.IsControl(r) && !unicode.In(r, unicode.Cf) {
+			out.WriteRune(r)
+		} else {
+			out.WriteByte(' ')
+		}
+		i += size
+	}
+	return out.String()
 }
