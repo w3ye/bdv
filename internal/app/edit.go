@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"strings"
+	"unicode"
 
 	"bdv/internal/beads"
 )
@@ -16,6 +17,65 @@ const descriptionMarker = "\n\nDescription:\n"
 
 type issueUpdater interface {
 	Update(context.Context, string, *string, *string) error
+}
+
+// parseEditorArgs interprets POSIX-style quoting and escapes in an editor
+// setting without expansion or a shell. The issue path is always a separate
+// final argument, never part of the configured command string.
+func parseEditorArgs(spec string) ([]string, error) {
+	var args []string
+	var word strings.Builder
+	quote, active := rune(0), false
+	runes := []rune(spec)
+	for i := 0; i < len(runes); i++ {
+		switch r := runes[i]; {
+		case quote == 0 && unicode.IsSpace(r):
+			if active {
+				args = append(args, word.String())
+				word.Reset()
+				active = false
+			}
+		case quote == '\'':
+			if r == '\'' {
+				quote = 0
+			} else {
+				word.WriteRune(r)
+			}
+		case r == '\'' && quote == 0:
+			quote, active = r, true
+		case r == '"' && quote == 0:
+			quote, active = r, true
+		case r == '"' && quote == '"':
+			quote = 0
+		case r == '\\' && quote != '\'':
+			if i+1 == len(runes) {
+				return nil, fmt.Errorf("trailing escape")
+			}
+			next := runes[i+1]
+			if quote == 0 || strings.ContainsRune("$`\"\\\n", next) {
+				i++
+				if next != '\n' {
+					word.WriteRune(next)
+				}
+			} else {
+				word.WriteRune(r)
+			}
+			active = true
+		default:
+			word.WriteRune(r)
+			active = true
+		}
+	}
+	if quote != 0 {
+		return nil, fmt.Errorf("unclosed quote")
+	}
+	if active {
+		args = append(args, word.String())
+	}
+	if len(args) == 0 || args[0] == "" {
+		return nil, fmt.Errorf("missing executable")
+	}
+	return args, nil
 }
 
 // prepareIssueDocument creates a private editor file. The caller passes its

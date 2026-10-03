@@ -34,6 +34,18 @@ show have different relationship schemas; do not decode them as one wire type.
   `@` follows visible parents; at the focused root it exits focus and selects
   its parent if that parent exists. A root with no parent, or a missing parent,
   stays focused with explanatory feedback. `f` exits regardless.
+- In normal mode `e` opens the selected issue's title and description in an
+  external editor, with the terminal handed off until it exits. `$EDITOR`
+  takes precedence, then `$VISUAL`, then `vi`; arguments and quoted paths are
+  split without executing a shell. The private temporary document ends in a
+  separate path argument. Only the final saved file is applied using supported
+  `bd update` commands: exiting without a write changes nothing, `:wq` saves,
+  and `:q!` discards unwritten changes but retains an earlier `:w`. After
+  returning, the issue list reloads while preserving focus, selection, and
+  Details scroll where possible. A missing/invalid editor is shown in the
+  footer; nonzero editor exit, malformed document, or failed `bd update` shows
+  a retained temporary file path for manual recovery. The watch stays paused
+  through the update and restarts only after processing the edited file.
 - Other epic defaults remain **provisional**, not confirmed requirements:
   `d`/`u` scroll half a viewport; initial editable fields title/description.
 - Started time must come from `started_at`, never status, `updated_at`, edge

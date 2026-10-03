@@ -5,6 +5,8 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
+	"os/exec"
 	"strings"
 	"time"
 	"unicode"
@@ -58,6 +60,15 @@ type watchTickMsg struct {
 	id         uint64
 }
 
+type editorExitMsg struct {
+	err error
+}
+
+type editorPersistedMsg struct {
+	changed bool
+	err     error
+}
+
 type model struct {
 	initialized         *bool
 	ctx                 context.Context
@@ -73,6 +84,10 @@ type model struct {
 	watchTickPending    bool
 	watchTickID         uint64
 	watchPaused         bool
+	editing             bool
+	editError           string
+	editIssue           beads.Issue
+	editPath            string
 	focusRootID         string
 	focusReturnScroll   int
 	selected            int
@@ -183,6 +198,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.invalidateWatch()
 			return m, tea.Quit
 		}
+		if m.editing {
+			return m, nil
+		}
 		if m.searching {
 			m.updateSearch(msg)
 			return m, nil
@@ -207,6 +225,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.pendingG = key == "g"
 		switch key {
+		case "e":
+			return m.openEditor()
 		case "d":
 			m.scrollDetails(1)
 		case "u":
@@ -240,8 +260,33 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, tea.Batch(m.startLoad(), m.scheduleWatch(), m.spinner.Tick)
 			}
 		}
+	case editorExitMsg:
+		if !m.editing {
+			return m, nil
+		}
+		if msg.err != nil {
+			m.finishEdit(fmt.Errorf("editor exited: %w", msg.err))
+			return m, m.resumeWatch()
+		}
+		issue, path := m.editIssue, m.editPath
+		updater := m.loader.(issueUpdater)
+		ctx := m.ctx
+		return m, func() tea.Msg {
+			changed, err := persistIssueDocument(ctx, updater, issue, path)
+			return editorPersistedMsg{changed: changed, err: err}
+		}
+	case editorPersistedMsg:
+		if !m.editing {
+			return m, nil
+		}
+		issueID := m.editIssue.ID
+		m.finishEdit(msg.err)
+		if msg.err == nil && msg.changed {
+			m.feedback = "Issue " + printable(issueID) + " updated."
+		}
+		return m, m.resumeWatch()
 	case tea.MouseMsg:
-		if m.searching {
+		if m.editing || m.searching {
 			return m, nil
 		}
 		if msg.Action == tea.MouseActionMotion && !m.loading && (m.err == nil || m.hasLoaded) {
@@ -305,6 +350,63 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// openEditor keeps the snapshot and file until the process has exited and the
+// final on-disk document has been processed. ExecProcess hands the TTY to the
+// child and reacquires it before delivering editorExitMsg.
+func (m model) openEditor() (tea.Model, tea.Cmd) {
+	if m.loading || m.selectedIssue() == nil {
+		m.feedback = "Select a loaded issue before pressing e to edit."
+		return m, nil
+	}
+	if _, ok := m.loader.(issueUpdater); !ok {
+		m.editError = "Editing unavailable: this project loader does not support bd update."
+		return m, nil
+	}
+	spec, source := os.Getenv("EDITOR"), "$EDITOR"
+	if strings.TrimSpace(spec) == "" {
+		spec, source = os.Getenv("VISUAL"), "$VISUAL"
+	}
+	if strings.TrimSpace(spec) == "" {
+		spec, source = "vi", "vi"
+	}
+	args, err := parseEditorArgs(spec)
+	if err != nil {
+		m.editError = fmt.Sprintf("Invalid %s: %v. Set it to an executable and arguments.", source, err)
+		return m, nil
+	}
+	executable, err := exec.LookPath(args[0])
+	if err != nil {
+		m.editError = fmt.Sprintf("Editor %q from %s not found: %v. Set $EDITOR to an installed executable.", args[0], source, err)
+		return m, nil
+	}
+	issue := *m.selectedIssue()
+	path, err := prepareIssueDocument(issue)
+	if err != nil {
+		m.editError = fmt.Sprintf("Cannot prepare issue %q for editing: %v", issue.ID, err)
+		return m, nil
+	}
+	m.editIssue, m.editPath = issue, path
+	m.editing, m.editError = true, ""
+	m.feedback = ""
+	m.pendingG = false
+	m.pauseWatch()
+	command := exec.Command(executable, append(args[1:], path)...)
+	return m, tea.ExecProcess(command, func(err error) tea.Msg {
+		return editorExitMsg{err: err}
+	})
+}
+
+func (m *model) finishEdit(err error) {
+	m.editing = false
+	if err != nil {
+		m.editError = fmt.Sprintf("Edit failed; document retained at %s: %v", m.editPath, err)
+	} else {
+		m.editError = ""
+	}
+	m.editIssue = beads.Issue{}
+	m.editPath = ""
 }
 
 // reconcileIssues rebuilds the current scope from a fresh successful issue

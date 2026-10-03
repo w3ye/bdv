@@ -77,14 +77,23 @@ func (m model) selectedID() string {
 
 func (m model) panelLayout() (panelGeometry, panelGeometry) {
 	w, h := max(1, m.width), max(1, m.height)
-	if h >= 3 {
-		h-- // reserve one terminal line for the mode/search/help footer
-	}
+	h -= m.footerHeight()
 	if w < 52 {
 		return newPanel(0, w, h), panelGeometry{}
 	}
 	left := w * 55 / 100
 	return newPanel(0, left, h), newPanel(left+1, w-left-1, h)
+}
+
+func (m model) footerHeight() int {
+	if m.height < 3 {
+		return 0
+	}
+	if m.editError == "" {
+		return 1
+	}
+	lines := strings.Count(ansi.Hardwrap(printable(m.editError), max(1, m.width), false), "\n") + 1
+	return min(lines, max(1, m.height-2))
 }
 
 func (m model) renderPanels() string {
@@ -118,9 +127,12 @@ func (m model) renderPanels() string {
 	} else {
 		lines = issueLines
 	}
-	if max(1, m.height) >= 3 {
-		footer := "NORMAL · j/k issues · d/u details · / search · n/N matches · gg/G first/last · f focus · @ parent · r reload · q quit"
-		if m.searching {
+	footerHeight := max(1, m.height) - issues.height
+	if footerHeight > 0 {
+		footer := "NORMAL · j/k issues · d/u details · e edit · / search · n/N matches · gg/G first/last · f focus · @ parent · r reload · q quit"
+		if m.editError != "" {
+			footer = printable(m.editError)
+		} else if m.searching {
 			footer = "/" + printable(m.searchInput)
 			if m.searchInput != "" {
 				count := m.searchMatchCount(m.searchInput)
@@ -139,7 +151,14 @@ func (m model) renderPanels() string {
 		} else if m.feedback != "" {
 			footer = m.feedback
 		}
-		lines = append(lines, fit(footer, max(1, m.width)))
+		if m.editError != "" {
+			wrapped := strings.Split(ansi.Hardwrap(footer, max(1, m.width), false), "\n")
+			for _, line := range wrapped[:min(len(wrapped), footerHeight)] {
+				lines = append(lines, fit(line, max(1, m.width)))
+			}
+		} else {
+			lines = append(lines, fit(footer, max(1, m.width)))
+		}
 	}
 	return strings.Join(lines, "\n")
 }
