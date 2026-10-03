@@ -46,6 +46,7 @@ Parent rows show `▾` when expanded and `▸` when collapsed; leaves show no br
 | `c` then `c` / `o` / `i` / `b` | Within one second, set the selected issue to closed / open / in_progress / blocked. |
 | `f` then `a` / `b` / `c` / `i` | Within one second, show all / blocked / closed / in_progress issues; `Esc`, another key, or timeout cancels. |
 | `w` | Focus the selected issue and descendants; press again to return to the full tree. |
+| `W` | Toggle live watching on / off in any filter or focused view; `w` never changes watch state. |
 | `z` | Collapse / expand the parent under a valid Issues mouse hover, otherwise the selected parent; keep that parent selected and visible. |
 | `@` | Select the selected issue's parent, if present. |
 | `e` | Open the selected issue's title/description in an external editor. |

@@ -930,6 +930,132 @@ func TestWatchResumeRefreshesFullViewAndCanceledContextStopsPolls(t *testing.T) 
 	}
 }
 
+func TestExplicitWatchTogglePreservesFilterFocusAndManualReload(t *testing.T) {
+	issues := []beads.Issue{
+		{ID: "root", IssueType: "task", Status: "open", Title: "Root"},
+		{ID: "child", Parent: "root", IssueType: "task", Status: "blocked", Title: "Before"},
+		{ID: "outside", IssueType: "task", Status: "blocked"},
+	}
+	m := navigationModel(issues)
+	m = navigate(m, "G")
+	m = navigate(m, "k")
+	m = navigate(m, "w")
+	m.setFilter(filterBlocked)
+	if m.focusRootID != "root" || m.watchEnabled || m.selectedID() != "child" || !strings.Contains(m.View(), "watch off") {
+		t.Fatalf("focus/filter unexpectedly started watch: %s", m.View())
+	}
+	m = navigate(m, "W")
+	if !m.watchEnabled || !m.watchTickPending || !strings.Contains(m.View(), "watch on") {
+		t.Fatalf("W did not enable watch in filtered focus: %s", m.View())
+	}
+	m = navigate(m, "w")
+	if m.focusRootID != "" || !m.watchEnabled || !strings.Contains(m.View(), "watch on") {
+		t.Fatal("lowercase w stopped watching when leaving focus")
+	}
+	m = navigate(m, "w")
+	if m.focusRootID != "child" || !m.watchEnabled {
+		t.Fatal("lowercase w stopped watching when entering focus")
+	}
+	m = navigate(m, "w")
+	m = navigate(m, "W")
+	if m.watchEnabled || m.watchTickPending || m.focusRootID != "" || !strings.Contains(m.View(), "watch off") {
+		t.Fatalf("W did not stop watch in full filtered view: %s", m.View())
+	}
+	changed := []beads.Issue{
+		issues[0],
+		{ID: "child", Parent: "root", IssueType: "task", Status: "blocked", Title: "After"},
+		issues[2],
+		{ID: "created", Parent: "root", IssueType: "task", Status: "blocked"},
+	}
+	m.loader = loaderFunc(func(context.Context) ([]beads.Issue, error) { return changed, nil })
+	updated, cmd := m.Update(watchTickMsg{generation: m.watchGeneration, id: m.watchTickID})
+	m = updated.(model)
+	if cmd != nil || m.selectedIssue().Title != "Before" || len(m.rows) != 2 {
+		t.Fatal("watch-off view changed without a manual reload")
+	}
+	updated, cmd = m.Update(statusKey("r"))
+	m = updated.(model)
+	if cmd == nil || !m.loadPending || m.watchEnabled || m.watchTickPending || m.filter != filterBlocked {
+		t.Fatal("manual r changed watch choice or did not start a reload")
+	}
+	batch := cmd().(tea.BatchMsg)
+	updated, _ = m.Update(batch[0]())
+	m = updated.(model)
+	if m.selectedID() != "child" || m.selectedIssue().Title != "After" || m.focusRootID != "" || len(m.rows) != 3 || m.watchEnabled || m.watchTickPending {
+		t.Fatalf("manual r failed to reconcile filtered view without restarting watch: %s", m.View())
+	}
+}
+
+func TestWatchIndicatorFailureRecoveryOutsideFocus(t *testing.T) {
+	m := navigationModel([]beads.Issue{{ID: "a", IssueType: "task", Status: "open"}})
+	m = navigate(m, "W")
+	m, _ = nextWatchLoad(t, m)
+	if !strings.Contains(m.View(), "watch updating") || m.focusRootID != "" {
+		t.Fatalf("in-flight full-view watch not shown: %s", m.View())
+	}
+	updated, _ := m.Update(loadedMsg{err: errors.New("bd offline"), generation: m.watchGeneration})
+	m = updated.(model)
+	if !strings.Contains(m.View(), "watch error") || !strings.Contains(m.View(), "Watch refresh failed: bd offline") || m.selectedID() != "a" {
+		t.Fatalf("failed watch lost heading, error, or last good issue: %s", m.View())
+	}
+	m, _ = nextWatchLoad(t, m)
+	if !strings.Contains(m.View(), "watch updating") || !strings.Contains(m.View(), "bd offline") {
+		t.Fatalf("retry concealed last error or in-progress state: %s", m.View())
+	}
+	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{{ID: "a", IssueType: "task", Status: "open"}}, generation: m.watchGeneration})
+	m = updated.(model)
+	if !strings.Contains(m.View(), "watch on") || strings.Contains(m.View(), "watch error") || m.err != nil {
+		t.Fatalf("successful retry retained stale watch error: %s", m.View())
+	}
+}
+
+func TestWatchKeyBelongsToModalAndChordModes(t *testing.T) {
+	for _, mode := range []string{"search", "creation", "labels", "metadata", "delete", "editing", "filter chord", "status chord"} {
+		t.Run(mode, func(t *testing.T) {
+			m := navigationModel([]beads.Issue{{ID: "a", IssueType: "task", Status: "open"}})
+			switch mode {
+			case "search":
+				m = navigate(m, "/")
+			case "creation":
+				m = navigate(m, "n")
+				m = navigate(m, "t")
+			case "labels":
+				m = navigate(m, "l")
+			case "metadata":
+				m.metadataOpen = true
+			case "delete":
+				m.deleteOpen, m.deletePending = true, true
+			case "editing":
+				m.editing = true
+			case "filter chord":
+				m = navigate(m, "f")
+			case "status chord":
+				m.loader = &statusLoader{issues: []beads.Issue{{ID: "a", IssueType: "task", Status: "open"}}}
+				m = navigate(m, "c")
+			}
+			updated, cmd := m.Update(statusKey("W"))
+			m = updated.(model)
+			if cmd != nil || m.watchEnabled || m.watchTickPending {
+				t.Fatalf("W leaked into global watch from %s", mode)
+			}
+			switch mode {
+			case "search":
+				if m.searchInput != "W" {
+					t.Fatal("search did not receive uppercase W as text")
+				}
+			case "creation":
+				if m.creation.values[createTitle] != "W" {
+					t.Fatal("focused creation input did not receive uppercase W")
+				}
+			case "labels":
+				if m.labelsInput != "W" {
+					t.Fatal("label input did not receive uppercase W")
+				}
+			}
+		})
+	}
+}
+
 func TestHoverHitTestingAndResizeVisibility(t *testing.T) {
 	issues := []beads.Issue{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}, {ID: "e"}}
 	m := navigationModel(issues)
