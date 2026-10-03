@@ -22,6 +22,7 @@ func run(args []string) error {
 	}
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
 		fmt.Fprint(os.Stdout, "Usage: bdv [project-directory]\n\nLoads issues from the current directory by default; initially shows open tasks.\nPress ? in NORMAL mode for the scrollable, grouped key palette (↑/↓ or j/k scroll; Page Up/Down page; Esc/? close). It shows pending c/f chords and creation field jumps without activating them. Text fields keep ? as text.\nKeyboard ownership: NORMAL is active outside prompts. SEARCH, METADATA, CREATE, LABELS and DELETE own input while open; CREATE FIELD owns typed characters after a field is selected. STATUS and FILTER own the next key for one second; an unrelated key cancels the chord. EDITOR hands keyboard input to the external editor. Ctrl+C quits in bdv-owned modes except while the palette owns input; editor shortcuts belong to the external process. Printable keys in text fields are text, never normal shortcuts.\n"+app.BindingHelp()+"\nHover over a visible Issues row to select it and target branch collapse when mouse-motion forwarding is enabled.\n")
+		fmt.Fprint(os.Stdout, "Auto-updating installs use install.sh with a trusted HTTPS BDV_RELEASE_MANIFEST; see README.md. Source-built binaries do not check for updates.\n")
 		return nil
 	}
 	directory, err := os.Getwd()

@@ -4,24 +4,30 @@
 
 ## Install and launch
 
-You need Go **1.24.2 or newer** (see [`go.mod`](go.mod)), `bd` on your `PATH`, and an initialized Beads project. From this repository:
+There is **no published release endpoint configured by this checkout**. To install an automatically updated launcher, first obtain an HTTPS manifest URL from a release publisher you trust, with native builds for your platform and SHA-256 digests. Do not use an arbitrary URL or assume this source checkout is the latest release. With a published source:
 
 ```sh
-go build -o ./bdv ./cmd/bdv     # build a local executable
-./bdv --help
-./bdv /path/to/project         # select a project explicitly
-```
-
-Alternatively, install into your Go binary directory (usually `$(go env GOPATH)/bin`, which must be on `PATH`), or run from the source checkout:
-
-```sh
-go install ./cmd/bdv
+BDV_RELEASE_MANIFEST='https://releases.example.org/bdv/latest.txt' ./install.sh
+export PATH="$HOME/.local/bin:$PATH"
+bdv --help
 bdv /path/to/project
-# or, from the source checkout:
-go run ./cmd/bdv /path/to/project
 ```
 
-Without an argument, `bdv` uses the current working directory; `cd /path/to/project && bdv` is equivalent. A directory inside a Beads project is also valid if `bd where` finds that project. `bdv` runs `bd -C <selected-directory> --sandbox` for project-scoped commands and `--readonly` for reads. An empty project is fine: press `n` to create an issue. `bdv --help` prints a short usage summary; it does not enter the TUI.
+Replace the example URL with the real publisher's endpoint; the example is **not** a live bdv release. Installation needs `curl`, `shasum` or `sha256sum`, `bd` on `PATH`, and no root privileges or Go toolchain. The launcher is `$HOME/.local/bin/bdv` (override its location with `BDV_BIN_DIR` at install time); its separate executable and release state are under `${XDG_DATA_HOME:-$HOME/.local/share}/bdv`. Keep `XDG_DATA_HOME` consistent across installation and launches. An installation without a configured HTTPS source, a valid manifest, and a verified artifact fails **before** publishing a launcher. If your publisher uses a private CA, set `BDV_CA_BUNDLE` to its trusted CA PEM file on both install and every launch; TLS verification is never disabled.
+
+The HTTPS manifest is UTF-8/ASCII text with `bdv-release-v1` on line one, a unique immutable release ID (letters, numbers, `.`, `_`, `-`) on line two, then one or more whitespace-separated rows `platform artifact-filename lowercase-sha256` (for example `darwin-arm64 bdv-v1.2.3-darwin-arm64 0123...` with a full 64-character digest). Supported platforms are `darwin-arm64`, `darwin-amd64`, `linux-arm64`, `linux-amd64`. The publisher must serve each named artifact in the **same HTTPS directory** as the manifest, publish the finished artifacts and hashes before moving the manifest's latest pointer, and never reuse an ID for different bytes. The manifest authority (TLS host and trusted CA) determines what is *latest*; hashes in that manifest authenticate downloaded bytes against that authority, but are **not independent publisher signatures**. Trusting a compromised server or CA can run attacker-provided code. No remote or trusted publisher is specified in this repository: a release operator must supply the actual authoritative URL, publish matching binaries, and establish its trust with users before this install path can be used for public bdv releases.
+
+Each launch fetches that manifest, holds a per-install update lock, downloads changed compatible payloads into temporary files, checks SHA-256, and atomically changes a state pointer to a content-addressed executable. Unchanged releases are not reinstalled. The launcher invokes the real binary once with unchanged arguments and working directory. On network, metadata, or artifact failure it prints a warning and uses the last verified cached binary; without a verified cache it exits instead. A crashed updater may leave `.update-lock`: remove it only when no launcher is updating. Update checks can take up to 30 seconds each for manifest and artifact; concurrent launches wait for the lock (at most 60 seconds before falling back).
+
+For source development you need Go **1.24.2 or newer** (see [`go.mod`](go.mod)), `bd` on `PATH`, and an initialized Beads project. From this repository:
+
+```sh
+go run ./cmd/bdv --help
+go build -o ./bdv ./cmd/bdv
+./bdv /path/to/project
+```
+
+`go install ./cmd/bdv` installs a direct binary rather than the auto-updating launcher. Without an argument, `bdv` uses the current working directory; `cd /path/to/project && bdv` is equivalent. A directory inside a Beads project is also valid if `bd where` finds that project. `bdv` runs `bd -C <selected-directory> --sandbox` for project-scoped commands and `--readonly` for reads. An empty project is fine: press `n` to create an issue. `bdv --help` prints a short usage summary; it does not enter the TUI.
 
 Use a UTF-8 interactive terminal with color and an installed **Nerd Font** selected in your terminal's font settings. Status icons use Nerd Font glyphs (open, in progress, blocked, closed, deferred, and unknown); without the font they may appear as squares, but the issue ID, priority, title and Details status remain available. Truecolor improves type-color fidelity. There is no bundled font or graphical font check. The UI uses the alternate screen, accepts keyboard input and optionally mouse-motion events, and reflows on terminal resize. At widths below 52 columns the Details panel is hidden; widen the terminal to see it. Run it directly in an interactive terminal rather than piping output.
 
