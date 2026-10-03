@@ -89,7 +89,11 @@ func (m model) panelLayout() (panelGeometry, panelGeometry) {
 
 func (m model) renderPanels() string {
 	issues, details := m.panelLayout()
-	issueLines := renderPanel(issues, "Issues", m.issueLines(issues.rows, issues.contentWidth()))
+	heading := "Issues"
+	if m.focusRootID != "" {
+		heading += " · FOCUS " + printable(m.focusRootID) + " · watch off"
+	}
+	issueLines := renderPanel(issues, heading, m.issueLines(issues.rows, issues.contentWidth()))
 	var lines []string
 	if details.width > 0 {
 		content := m.detailContent(details.contentWidth())
@@ -106,7 +110,7 @@ func (m model) renderPanels() string {
 		lines = issueLines
 	}
 	if max(1, m.height) >= 3 {
-		footer := "NORMAL · j/k issues · d/u details · / search · n/N matches · gg/G first/last · @ parent · r reload · q quit"
+		footer := "NORMAL · j/k issues · d/u details · / search · n/N matches · gg/G first/last · f focus · @ parent · r reload · q quit"
 		if m.searching {
 			footer = "/" + printable(m.searchInput)
 			if m.searchInput != "" {

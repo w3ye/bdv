@@ -17,10 +17,18 @@ show have different relationship schemas; do not decode them as one wire type.
   `/` opens an incremental preview without filtering the hierarchy; Enter
   confirms it, Esc restores the prior selection without changing the last
   confirmed query, and `n`/`N` navigate matches with wrap feedback.
+- In normal mode `f` focuses the selected issue and every descendant in its
+  explicit parent tree; pressing `f` again restores the full tree while
+  retaining the current selection and viewport when possible. The Issues
+  heading shows `FOCUS <root ID> · watch off` until live watching is added.
+  `/`, `n`, and `N` operate on the visible focused rows; typing `f` in the
+  search prompt enters search text rather than changing scope. Within focus,
+  `@` follows visible parents; at the focused root it exits focus and selects
+  its parent if that parent exists. A root with no parent, or a missing parent,
+  stays focused with explanatory feedback. `f` exits regardless.
 - Other epic defaults remain **provisional**, not confirmed requirements:
-  `@` exits focus when the parent is outside scope; `d`/`u` scroll half a
-  viewport; two-second watch freshness; initial editable fields
-  title/description.
+  `d`/`u` scroll half a viewport; two-second watch freshness; initial
+  editable fields title/description.
 - Started time must come from `started_at`, never status, `updated_at`, edge
   creation time, or issue ID. Absence means **Not available**.
 - Initial inspection performed no live mutations, tests, commits, pushes, or

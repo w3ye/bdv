@@ -402,6 +402,165 @@ func TestParentJumpAndFeedback(t *testing.T) {
 	}
 }
 
+func TestFocusSubtreeSelectionSearchAndParent(t *testing.T) {
+	m := navigationModel([]beads.Issue{
+		{ID: "a"}, {ID: "b", Parent: "a"}, {ID: "c", Parent: "a"},
+		{ID: "d", Parent: "b", Title: "needle"},
+		{ID: "e", Parent: "d", Title: "needle"},
+		{ID: "b.1", Title: "needle"}, // a dotted ID is not a child
+		{ID: "x", Title: "needle", Dependencies: []beads.Edge{{DependsOnID: "b", Type: "blocks"}}},
+	})
+	m.height = 7
+	m = navigate(m, "j")
+	m = navigate(m, "f")
+	assertTreeShape(t, m.rows, []treeShape{
+		{"b", 0, nil, true},
+		{"d", 1, []bool{false}, true},
+		{"e", 2, []bool{false, false}, true},
+	})
+	if m.focusRootID != "b" || m.selectedID() != "b" || !strings.Contains(m.View(), "FOCUS b · watch off") {
+		t.Fatalf("focus badge or selection missing: %s", m.View())
+	}
+	m = navigate(m, "/")
+	m = navigate(m, "f")
+	if !m.searching || m.searchInput != "f" || m.focusRootID != "b" {
+		t.Fatalf("typing f in search changed scope: %+v", m)
+	}
+	m = searchKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	m = navigate(m, "/")
+	for _, key := range "needle" {
+		m = navigate(m, string(key))
+	}
+	if m.selectedID() != "d" || !strings.Contains(m.View(), "2 matches") {
+		t.Fatalf("search preview escaped focus: %s", m.View())
+	}
+	m = searchKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = navigate(m, "n")
+	if m.selectedID() != "e" {
+		t.Fatalf("n skipped descendant: %s", m.selectedID())
+	}
+	m = navigate(m, "n")
+	if m.selectedID() != "d" || !strings.Contains(m.View(), "Search wrapped") {
+		t.Fatalf("n escaped focused matches: %s", m.View())
+	}
+	m = navigate(m, "N")
+	if m.selectedID() != "e" {
+		t.Fatalf("N escaped focused matches: %s", m.selectedID())
+	}
+	m = navigate(m, "@")
+	if m.focusRootID != "b" || m.selectedID() != "d" {
+		t.Fatalf("@ inside focus did not select visible parent: %+v", m)
+	}
+	m = navigate(m, "G")
+	if m.selectedID() != "e" {
+		t.Fatalf("G did not return to last focused descendant: %s", m.selectedID())
+	}
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 26, Height: 6})
+	m = updated.(model)
+	if m.selected < m.visibleIssueStart() || m.selected >= m.visibleIssueStart()+m.issueViewportHeight() {
+		t.Fatalf("resize hid selected descendant: selected=%d scroll=%d", m.selected, m.scroll)
+	}
+	m = navigate(m, "f")
+	if m.focusRootID != "" || m.selectedID() != "e" || len(m.rows) != 7 {
+		t.Fatalf("second f refocused or lost selection: %+v", m)
+	}
+	m = navigate(m, "g")
+	m = navigate(m, "g")
+	m = navigate(m, "j")
+	m = navigate(m, "f")
+	m = navigate(m, "@")
+	if m.focusRootID != "" || m.selectedID() != "a" {
+		t.Fatalf("@ at focused root did not reveal parent: %+v", m)
+	}
+	m = navigate(m, "j")
+	beforeFocusScroll := m.scroll
+	m = navigate(m, "f")
+	m = navigate(m, "f")
+	if m.selectedID() != "b" || m.scroll != beforeFocusScroll {
+		t.Fatalf("exiting unchanged scope lost full-tree viewport: %+v", m)
+	}
+}
+
+func TestFocusLeafMissingParentAndReload(t *testing.T) {
+	issues := []beads.Issue{{ID: "a"}, {ID: "b", Parent: "a"}, {ID: "c", Parent: "b"}, {ID: "orphan", Parent: "gone"}}
+	m := navigationModel(issues)
+	m = navigate(m, "f")
+	m = navigate(m, "@")
+	if m.focusRootID != "a" || !strings.Contains(m.View(), "This issue has no parent") {
+		t.Fatalf("root without parent lost focus or feedback: %s", m.View())
+	}
+	m = navigate(m, "f")
+	m = navigate(m, "G")
+	m = navigate(m, "f")
+	m = navigate(m, "@")
+	if m.focusRootID != "orphan" || !strings.Contains(m.View(), "Parent gone is not in the issue list") {
+		t.Fatalf("unknown parent should retain focus: %s", m.View())
+	}
+	m = navigate(m, "f")
+	m = navigate(m, "j") // selecting past the last row stays on orphan
+	m = navigate(navigate(m, "g"), "g")
+	m = navigate(m, "j") // b
+	m = navigate(m, "j") // c, a leaf
+	m = navigate(m, "f")
+	if m.focusRootID != "c" || len(m.rows) != 1 {
+		t.Fatalf("leaf focus did not show one row: %+v", m)
+	}
+	m = navigate(m, "@")
+	if m.focusRootID != "" || m.selectedID() != "b" {
+		t.Fatalf("leaf @ did not reveal outside parent: %+v", m)
+	}
+	m = navigate(m, "f") // b and c
+	m = navigate(m, "j") // c
+	m = navigate(m, "r")
+	updated, _ := m.Update(loadedMsg{issues: []beads.Issue{{ID: "c", Parent: "b"}, {ID: "b", Parent: "a"}, {ID: "a"}}})
+	m = updated.(model)
+	if m.focusRootID != "b" || m.selectedID() != "c" || len(m.rows) != 2 {
+		t.Fatalf("reload lost focused selection: %+v", m)
+	}
+	m = navigate(m, "r")
+	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{{ID: "b", Parent: "a"}, {ID: "a"}}})
+	m = updated.(model)
+	if m.focusRootID != "b" || m.selectedID() != "b" || len(m.rows) != 1 {
+		t.Fatalf("deleted descendant should select focused root: %+v", m)
+	}
+	m = navigate(m, "r")
+	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{{ID: "a"}, {ID: "z"}}})
+	m = updated.(model)
+	if m.focusRootID != "" || m.selectedID() != "a" || len(m.rows) != 2 || !strings.Contains(m.View(), "Focused issue is no longer") {
+		t.Fatalf("missing focus root did not restore full scope: %+v", m)
+	}
+	empty := navigationModel(nil)
+	empty = navigate(empty, "f")
+	if empty.focusRootID != "" || !strings.Contains(empty.View(), "No issue selected to focus") {
+		t.Fatalf("empty issue list should not enter focus: %s", empty.View())
+	}
+}
+
+func TestFocusedIssueReconciliationRetainsSelectionAndViewport(t *testing.T) {
+	description := strings.Repeat("A long **Markdown** paragraph to scroll.\n\n", 25)
+	m := navigationModel([]beads.Issue{
+		{ID: "a"}, {ID: "b", Parent: "a"}, {ID: "d", Parent: "b", Description: description},
+		{ID: "e", Parent: "b"}, {ID: "z"},
+	})
+	m.height = 6
+	m = navigate(m, "j")
+	m = navigate(m, "f")
+	m = navigate(m, "j")
+	m.detailsScroll = 3
+	m.reconcileIssues([]beads.Issue{
+		{ID: "z"}, {ID: "e", Parent: "b"}, {ID: "c", Parent: "b"},
+		{ID: "d", Parent: "b", Description: description}, {ID: "b", Parent: "a"}, {ID: "a"},
+	})
+	if m.focusRootID != "b" || m.selectedID() != "d" || m.detailsScroll != 3 ||
+		m.selected < m.visibleIssueStart() || m.selected >= m.visibleIssueStart()+m.issueViewportHeight() {
+		t.Fatalf("fresh issues lost focused selected ID or scroll: %+v", m)
+	}
+	m.reconcileIssues([]beads.Issue{{ID: "a"}, {ID: "b", Parent: "a"}, {ID: "z"}})
+	if m.focusRootID != "b" || m.selectedID() != "b" || m.detailsScroll != 0 {
+		t.Fatalf("removed selection did not fall back to root: %+v", m)
+	}
+}
+
 func TestHoverHitTestingAndResizeVisibility(t *testing.T) {
 	issues := []beads.Issue{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}, {ID: "e"}}
 	m := navigationModel(issues)
@@ -544,6 +703,7 @@ type navigationProgram struct {
 	model
 	loaded chan struct{}
 	keys   chan string
+	states chan model
 }
 
 func (p navigationProgram) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -554,6 +714,9 @@ func (p navigationProgram) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	if key, ok := msg.(tea.KeyMsg); ok {
 		p.keys <- key.String()
+		if p.states != nil {
+			p.states <- p.model
+		}
 	}
 	return p, cmd
 }
@@ -601,6 +764,73 @@ func TestProgramKeyboardInteraction(t *testing.T) {
 		}
 	case <-time.After(2 * time.Second):
 		t.Fatal("interactive program did not process keys and quit")
+	}
+}
+
+func TestProgramFocusKeyboard(t *testing.T) {
+	input, writer := io.Pipe()
+	defer input.Close()
+	defer writer.Close()
+	ready := make(chan struct{})
+	done := make(chan tea.Model, 1)
+	keys := make(chan string, 1)
+	states := make(chan model, 1)
+	program := tea.NewProgram(navigationProgram{
+		model: newModel(context.Background(), loaderFunc(func(context.Context) ([]beads.Issue, error) {
+			return []beads.Issue{{ID: "root"}, {ID: "child", Parent: "root"}, {ID: "outside"}}, nil
+		})),
+		loaded: ready,
+		keys:   keys,
+		states: states,
+	}, tea.WithInput(input), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignalHandler())
+	go func() {
+		result, _ := program.Run()
+		done <- result
+	}()
+	select {
+	case <-ready:
+	case <-time.After(2 * time.Second):
+		t.Fatal("interactive program did not load")
+	}
+	sequence := []struct {
+		key, root, selected string
+		rows                int
+	}{
+		{"g", "", "outside", 3},
+		{"g", "", "outside", 3},
+		{"f", "outside", "outside", 1},
+		{"f", "", "outside", 3},
+		{"j", "", "root", 3},
+		{"f", "root", "root", 2},
+		{"G", "root", "child", 2},
+		{"f", "", "child", 3},
+		{"q", "", "child", 3},
+	}
+	for _, step := range sequence {
+		if _, err := writer.Write([]byte(step.key)); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-keys:
+			if got != step.key {
+				t.Fatalf("input %q decoded as %q", step.key, got)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("program did not process %q", step.key)
+		}
+		select {
+		case state := <-states:
+			if state.focusRootID != step.root || state.selectedID() != step.selected || len(state.rows) != step.rows {
+				t.Fatalf("keyboard %q: scope=%q selected=%q rows=%d, want scope=%q selected=%q rows=%d", step.key, state.focusRootID, state.selectedID(), len(state.rows), step.root, step.selected, step.rows)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("program did not apply %q", step.key)
+		}
+	}
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("interactive program did not quit")
 	}
 }
 
@@ -683,7 +913,7 @@ func TestSearchSmartCaseLiteralScopedAndBoundaries(t *testing.T) {
 	if start, end, ok := searchSpan("Straße", "STRAẞE", false); !ok || start != 0 || end != len("Straße") {
 		t.Fatalf("Unicode literal case folding failed: span=%d:%d found=%t", start, end, ok)
 	}
-	m.rows = m.rows[:1] // focus will replace rows with its own subtree
+	m = navigate(m, "f")
 	if matches := m.searchMatches("[A]*"); len(matches) != 0 {
 		t.Fatalf("search escaped active scope: %v", matches)
 	}

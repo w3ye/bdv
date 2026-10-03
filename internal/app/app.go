@@ -58,6 +58,8 @@ type model struct {
 	spinner             spinner.Model
 	issues              []beads.Issue
 	rows                []treeRow
+	focusRootID         string
+	focusReturnScroll   int
 	selected            int
 	scroll              int
 	detailsScroll       int
@@ -144,6 +146,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.selectRow(m.selected - 1)
 		case "G":
 			m.selectRow(len(m.rows) - 1)
+		case "f":
+			m.toggleFocus()
 		case "@":
 			m.jumpToParent()
 		case "n":
@@ -178,24 +182,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ensureSelectedVisible()
 		m.clampDetailsScroll()
 	case loadedMsg:
-		m.loading, m.issues, m.err = false, msg.issues, msg.err
-		m.rows = buildTree(msg.issues)
-		m.selected, m.scroll, m.detailsScroll = 0, 0, 0
-		for i := range m.rows {
-			if m.reloadSelection != "" && m.rows[i].Issue.ID == m.reloadSelection {
-				m.selected = i
-				m.detailsScroll = m.reloadDetailsScroll
-				break
-			}
-		}
+		m.loading, m.err = false, msg.err
+		m.reconcileIssues(msg.issues)
 		m.reloadSelection, m.reloadDetailsScroll = "", 0
-		m.clampDetailsScroll()
 		if m.searching {
 			m.searchOrigin = m.selected
 			m.searchOriginScroll, m.searchOriginDetails = m.scroll, m.detailsScroll
 			m.previewSearch()
 		}
-		m.ensureSelectedVisible()
 	case spinner.TickMsg:
 		if m.loading {
 			var cmd tea.Cmd
@@ -204,6 +198,118 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// reconcileIssues rebuilds the current scope from a fresh successful issue
+// set, preserving selection and scroll by issue ID rather than row index.
+// Reload provides its saved selection while watching can call this directly.
+func (m *model) reconcileIssues(issues []beads.Issue) {
+	selectedID, detailsScroll := m.selectedID(), m.detailsScroll
+	if m.reloadSelection != "" {
+		selectedID, detailsScroll = m.reloadSelection, m.reloadDetailsScroll
+	}
+	m.issues = issues
+	m.rebuildRows()
+	m.selected, m.detailsScroll = 0, 0
+	for i := range m.rows {
+		if m.rows[i].Issue.ID == selectedID {
+			m.selected, m.detailsScroll = i, detailsScroll
+			break
+		}
+	}
+	m.ensureSelectedVisible()
+	m.clampDetailsScroll()
+}
+
+// rebuildRows applies the current focus scope. A deleted focus root restores
+// the full tree; reconcileIssues also handles reselection and scroll clamping.
+func (m *model) rebuildRows() {
+	full := buildTree(m.issues)
+	if m.focusRootID == "" {
+		m.rows = full
+		return
+	}
+	for i := range full {
+		if full[i].Issue.ID == m.focusRootID {
+			m.rows = focusedRows(full, i)
+			return
+		}
+	}
+	m.focusRootID = ""
+	m.focusReturnScroll = 0
+	m.rows = full
+	m.feedback = "Focused issue is no longer in the issue list; showing all issues."
+}
+
+// focusedRows takes the contiguous preorder subtree and rebases its guides
+// so the focused issue appears as a root rather than an indented child.
+func focusedRows(full []treeRow, root int) []treeRow {
+	depth := full[root].Depth
+	end := root + 1
+	for end < len(full) && full[end].Depth > depth {
+		end++
+	}
+	rows := make([]treeRow, end-root)
+	for i, row := range full[root:end] {
+		row.Depth -= depth
+		if i == 0 {
+			row.AncestorHasNext = nil
+			row.IsLast = true
+		} else {
+			row.AncestorHasNext = append([]bool(nil), row.AncestorHasNext[depth:]...)
+			row.AncestorHasNext[0] = false
+		}
+		rows[i] = row
+	}
+	return rows
+}
+
+func (m *model) toggleFocus() {
+	if m.loading || m.err != nil {
+		return
+	}
+	if m.focusRootID != "" {
+		m.exitFocus(m.selectedID())
+		return
+	}
+	if m.selectedIssue() == nil {
+		m.feedback = "No issue selected to focus."
+		return
+	}
+	m.focusRootID = m.selectedID()
+	m.focusReturnScroll = m.scroll
+	m.rebuildRows()
+	m.selected, m.scroll = 0, 0
+	m.feedback = ""
+}
+
+// exitFocus keeps the current issue (or the requested parent) selected and
+// preserves its screen position when the original viewport cannot be reused.
+func (m *model) exitFocus(selectedID string) {
+	offset := m.selected - m.visibleIssueStart()
+	previousID, rootID := m.selectedID(), m.focusRootID
+	m.focusRootID = ""
+	m.rows = buildTree(m.issues)
+	index, found := 0, false
+	for i := range m.rows {
+		if m.rows[i].Issue.ID == selectedID {
+			index, found = i, true
+			break
+		}
+	}
+	if !found || previousID != selectedID {
+		m.detailsScroll = 0
+	}
+	m.selected = index
+	if selectedID == rootID {
+		m.scroll = m.focusReturnScroll
+	} else {
+		m.scroll = max(0, index-offset)
+	}
+	m.focusReturnScroll = 0
+	m.feedback = ""
+	m.ensureSelectedVisible()
+	m.clampDetailsScroll()
 }
 
 // searchSpan checks literal ID/title matches and returns highlight byte offsets.
@@ -437,6 +543,14 @@ func (m *model) jumpToParent() {
 		if m.rows[i].Issue.ID == issue.Parent {
 			m.selectRow(i)
 			return
+		}
+	}
+	if issue.ID == m.focusRootID {
+		for i := range m.issues {
+			if m.issues[i].ID == issue.Parent {
+				m.exitFocus(issue.Parent)
+				return
+			}
 		}
 	}
 	m.feedback = "Parent " + printable(issue.Parent) + " is not in the issue list."
