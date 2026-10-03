@@ -257,7 +257,7 @@ func TestCollapsedFocusedSearchWatchAndParentReveal(t *testing.T) {
 		{ID: "e", Parent: "d", Title: "needle"}, {ID: "x", Parent: "a", Title: "needle outside"},
 	})
 	m = navigate(m, "j") // b
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	m.collapsed = map[string]map[string]bool{"": {"a": true}} // preserve unrelated full scope while focused
 	m = navigate(m, "z") // b collapsed only in focused scope
 	m = navigate(m, "/")
@@ -372,7 +372,7 @@ func TestCollapsedParentJumpAndCreatedIssueReveal(t *testing.T) {
 	})
 	m = navigate(m, "G") // c
 	m = navigate(m, "k") // b
-	m = navigate(m, "f") // focus b while full tree is expanded
+	m = navigate(m, "w") // focus b while full tree is expanded
 	m.collapsed = map[string]map[string]bool{"": {"g": true, "d": true}}
 	m = navigate(m, "@") // a is hidden by collapsed grandparent g in full scope
 	if m.focusRootID != "" || m.selectedID() != "a" || m.isCollapsed("g") || !m.isCollapsed("d") {
@@ -480,7 +480,7 @@ func TestRealBDCollapsedProjectionProgram(t *testing.T) {
 		t.Fatal("real bd descendant was lost from the complete tree or scope")
 	}
 	for _, wantFocus := range []string{parent, ""} {
-		if _, err := writer.Write([]byte{'f'}); err != nil {
+		if _, err := writer.Write([]byte{'w'}); err != nil {
 			t.Fatal(err)
 		}
 		m = wait(keys)

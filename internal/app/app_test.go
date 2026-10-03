@@ -421,7 +421,7 @@ func TestFocusSubtreeSelectionSearchAndParent(t *testing.T) {
 	})
 	m.height = 7
 	m = navigate(m, "j")
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	assertTreeShape(t, m.rows, []treeShape{
 		{"b", 0, nil, true},
 		{"d", 1, []bool{false}, true},
@@ -469,22 +469,22 @@ func TestFocusSubtreeSelectionSearchAndParent(t *testing.T) {
 	if m.selected < m.visibleIssueStart() || m.selected >= m.visibleIssueStart()+m.issueViewportHeight() {
 		t.Fatalf("resize hid selected descendant: selected=%d scroll=%d", m.selected, m.scroll)
 	}
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	if m.focusRootID != "" || m.selectedID() != "e" || len(m.rows) != 7 {
-		t.Fatalf("second f refocused or lost selection: %+v", m)
+		t.Fatalf("second w refocused or lost selection: %+v", m)
 	}
 	m = navigate(m, "g")
 	m = navigate(m, "g")
 	m = navigate(m, "j")
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	m = navigate(m, "@")
 	if m.focusRootID != "" || m.selectedID() != "a" {
 		t.Fatalf("@ at focused root did not reveal parent: %+v", m)
 	}
 	m = navigate(m, "j")
 	beforeFocusScroll := m.scroll
-	m = navigate(m, "f")
-	m = navigate(m, "f")
+	m = navigate(m, "w")
+	m = navigate(m, "w")
 	if m.selectedID() != "b" || m.scroll != beforeFocusScroll {
 		t.Fatalf("exiting unchanged scope lost full-tree viewport: %+v", m)
 	}
@@ -493,24 +493,24 @@ func TestFocusSubtreeSelectionSearchAndParent(t *testing.T) {
 func TestFocusLeafMissingParentAndReload(t *testing.T) {
 	issues := []beads.Issue{{ID: "a"}, {ID: "b", Parent: "a"}, {ID: "c", Parent: "b"}, {ID: "orphan", Parent: "gone"}}
 	m := navigationModel(issues)
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	m = navigate(m, "@")
 	if m.focusRootID != "a" || !strings.Contains(m.View(), "This issue has no parent") {
 		t.Fatalf("root without parent lost focus or feedback: %s", m.View())
 	}
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	m = navigate(m, "G")
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	m = navigate(m, "@")
 	if m.focusRootID != "orphan" || !strings.Contains(m.View(), "Parent gone is not in the issue list") {
 		t.Fatalf("unknown parent should retain focus: %s", m.View())
 	}
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	m = navigate(m, "j") // selecting past the last row stays on orphan
 	m = navigate(navigate(m, "g"), "g")
 	m = navigate(m, "j") // b
 	m = navigate(m, "j") // c, a leaf
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	if m.focusRootID != "c" || len(m.rows) != 1 {
 		t.Fatalf("leaf focus did not show one row: %+v", m)
 	}
@@ -518,7 +518,7 @@ func TestFocusLeafMissingParentAndReload(t *testing.T) {
 	if m.focusRootID != "" || m.selectedID() != "b" {
 		t.Fatalf("leaf @ did not reveal outside parent: %+v", m)
 	}
-	m = navigate(m, "f") // b and c
+	m = navigate(m, "w") // b and c
 	m = navigate(m, "j") // c
 	m = navigate(m, "r")
 	updated, _ := m.Update(loadedMsg{issues: []beads.Issue{{ID: "c", Parent: "b"}, {ID: "b", Parent: "a"}, {ID: "a"}}, generation: m.watchGeneration})
@@ -539,7 +539,7 @@ func TestFocusLeafMissingParentAndReload(t *testing.T) {
 		t.Fatalf("missing focus root did not restore full scope: %+v", m)
 	}
 	empty := navigationModel(nil)
-	empty = navigate(empty, "f")
+	empty = navigate(empty, "w")
 	if empty.focusRootID != "" || !strings.Contains(empty.View(), "No issue selected to focus") {
 		t.Fatalf("empty issue list should not enter focus: %s", empty.View())
 	}
@@ -553,7 +553,7 @@ func TestFocusedIssueReconciliationRetainsSelectionAndViewport(t *testing.T) {
 	})
 	m.height = 6
 	m = navigate(m, "j")
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	m = navigate(m, "j")
 	m.detailsScroll = 3
 	m.reconcileIssues([]beads.Issue{
@@ -596,7 +596,7 @@ func TestWatchReconcilesChangesAndRetriesWithoutLosingData(t *testing.T) {
 	m.loader = loaderFunc(func(context.Context) ([]beads.Issue, error) {
 		return nil, nil
 	})
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	m = navigate(m, "j")
 	m.detailsScroll = 3
 	changed := []beads.Issue{
@@ -657,7 +657,7 @@ func TestWatchInFlightScopeReloadPauseAndCancellation(t *testing.T) {
 		<-ctx.Done()
 		return []beads.Issue{{ID: "stale"}}, ctx.Err()
 	})
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	m, load := nextWatchLoad(t, m)
 	firstGeneration, firstTick := m.watchGeneration, m.watchTickID
 	firstResult := make(chan tea.Msg, 1)
@@ -703,7 +703,7 @@ func TestWatchInFlightScopeReloadPauseAndCancellation(t *testing.T) {
 	secondResult := make(chan tea.Msg, 1)
 	go func() { secondResult <- batch[0]() }()
 	secondCtx := <-started
-	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'f'}})
+	updated, _ = m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'w'}})
 	m = updated.(model)
 	select {
 	case <-secondCtx.Done():
@@ -719,7 +719,7 @@ func TestWatchInFlightScopeReloadPauseAndCancellation(t *testing.T) {
 	if cmd != nil || updated.(model).loadPending {
 		t.Fatal("retired scope ticker scheduled a poll")
 	}
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	updated, cmd = m.Update(watchTickMsg{generation: firstGeneration, id: firstTick})
 	m = updated.(model)
 	if cmd != nil || !m.watchTickPending || m.focusRootID != "a" {
@@ -779,7 +779,7 @@ func TestWatchResumeRefreshesFullViewAndCanceledContextStopsPolls(t *testing.T) 
 		return nil, nil
 	}))
 	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{{ID: "a"}}})
-	m = navigate(updated.(model), "f")
+	m = navigate(updated.(model), "w")
 	cancel()
 	updated, cmd = m.Update(watchTickMsg{generation: m.watchGeneration, id: m.watchTickID})
 	m = updated.(model)
@@ -1025,12 +1025,12 @@ func TestProgramFocusKeyboard(t *testing.T) {
 	}{
 		{"g", "", "outside", 3},
 		{"g", "", "outside", 3},
-		{"f", "outside", "outside", 1},
-		{"f", "", "outside", 3},
+		{"w", "outside", "outside", 1},
+		{"w", "", "outside", 3},
 		{"j", "", "root", 3},
-		{"f", "root", "root", 2},
+		{"w", "root", "root", 2},
 		{"G", "root", "child", 2},
-		{"f", "", "child", 3},
+		{"w", "", "child", 3},
 		{"q", "", "child", 3},
 	}
 	for _, step := range sequence {
@@ -1140,7 +1140,7 @@ func TestSearchSmartCaseLiteralScopedAndBoundaries(t *testing.T) {
 	if start, end, ok := searchSpan("Straße", "STRAẞE", false); !ok || start != 0 || end != len("Straße") {
 		t.Fatalf("Unicode literal case folding failed: span=%d:%d found=%t", start, end, ok)
 	}
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	if matches := m.searchMatches("[A]*"); len(matches) != 0 {
 		t.Fatalf("search escaped active scope: %v", matches)
 	}

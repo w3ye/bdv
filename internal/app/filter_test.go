@@ -85,7 +85,7 @@ func TestFilterReloadFocusCollapseAndSearch(t *testing.T) {
 	assertFilterIDs(t, m.rows, "b", "c")
 	m.toggleCollapse()
 	assertFilterIDs(t, m.rows, "b")
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	if m.focusRootID != "b" || m.isCollapsed("b") {
 		t.Fatal("focus inherited unrelated collapse scope")
 	}
@@ -100,7 +100,7 @@ func TestFilterReloadFocusCollapseAndSearch(t *testing.T) {
 	if m.focusRootID != "b" || m.selectedID() != "c" || m.searchMatchCount("needle") != 1 {
 		t.Fatal("reload lost focus, selection, or filtered search")
 	}
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	assertFilterIDs(t, m.rows, "c")
 	m.setFilter(filterClosed)
 	assertFilterIDs(t, m.rows, "b", "d")
@@ -135,7 +135,7 @@ func TestFilterParentJumpExplicitlyRevealsHiddenParent(t *testing.T) {
 		t.Fatal("@ did not explicitly reveal the filtered-out real parent")
 	}
 	m.setFilter(filterOpenTasks)
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	m = navigate(m, "@")
 	if m.focusRootID != "" || m.selectedID() != "a" || m.filter != filterAll || !strings.Contains(m.feedback, "Showing all issues") {
 		t.Fatal("focused @ did not reveal the parent outside both focus and filter")

@@ -152,7 +152,7 @@ func TestLabelsWatchAndFocusPreserveDraftAndIgnoreStaleLoad(t *testing.T) {
 	m := navigationModel(loader.issues)
 	m.loader = loader
 	m = navigate(m, "j")
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	m = navigate(m, "j")
 	m, _ = labelRune(m, "l")
 	m, _ = labelRune(m, ", draft")
@@ -219,7 +219,7 @@ func TestLabelsReloadRetainsSelectionWhenExternalChangeMovesIssueOutOfFocus(t *t
 	loader := &labelLoader{issues: []beads.Issue{{ID: "parent"}, {ID: "child", Parent: "parent", Labels: []string{"old"}}}}
 	m := navigationModel(loader.issues)
 	m.loader = loader
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	m = navigate(m, "j")
 	m, _ = labelRune(m, "l")
 	m, _ = labelRune(m, ", new")

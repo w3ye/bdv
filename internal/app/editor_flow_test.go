@@ -156,7 +156,7 @@ func TestEditorHandoffAndPersistence(t *testing.T) {
 	revised := strings.Repeat("New body\n\n", 35)
 	loader := &editorLoader{issues: []beads.Issue{{ID: "a", Title: "Root"}, {ID: "b", Parent: "a", Title: "Original", Description: long}}}
 	m := editorModel(t, loader)
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	m = navigate(m, "j")
 	m.detailsScroll = 3
 	m, cmd := openTestEditor(t, m)
@@ -251,7 +251,7 @@ func TestEditorDiskSemanticsAndRecovery(t *testing.T) {
 func TestEditorPauseCancelsStaleLoadBeforePostEditRefresh(t *testing.T) {
 	loader := &editorLoader{issues: []beads.Issue{{ID: "a", Title: "A"}}}
 	m := editorModel(t, loader)
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	staleCtx, cancel := context.WithCancel(context.Background())
 	m.loadCancel, m.loadPending = cancel, true
 	staleGeneration := m.watchGeneration

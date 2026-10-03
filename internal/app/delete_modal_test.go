@@ -237,7 +237,7 @@ func TestDeleteOutgoingOnlyFocusAndReloadFailure(t *testing.T) {
 	l := &deleteLoader{issues: []beads.Issue{{ID: "a"}, {ID: "b", Parent: "a"}, {ID: "z"}}, shown: beads.Issue{ID: "b", Parent: "a", Dependencies: []beads.Edge{{IssueID: "b", DependsOnID: "a", Type: "parent-child"}}}, preview: []string{"a"}}
 	m := deletionModel(l)
 	m = navigate(m, "j")
-	m = navigate(m, "f")
+	m = navigate(m, "w")
 	m, cmd := deleteKey(m, "D")
 	m, _ = deliverDelete(m, cmd)
 	if !strings.Contains(ansi.Strip(m.View()), "Parents/prerequisites") || strings.Contains(ansi.Strip(m.View()), "Orphaned children/dependents") {

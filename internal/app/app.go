@@ -63,6 +63,10 @@ type watchTickMsg struct {
 type statusTickMsg struct {
 	generation uint64
 }
+type filterTickMsg struct {
+	generation uint64
+}
+
 
 type statusSavedMsg struct {
 	id     string
@@ -160,6 +164,9 @@ type model struct {
 	statusGeneration    uint64
 	statusDeadline      time.Time
 	statusID            string
+	filterArmed         bool
+	filterGeneration    uint64
+	filterDeadline      time.Time
 	statusPending       bool
 	statusReloadID      string
 	statusReloadValue   string
@@ -337,6 +344,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.quitting = true
 			m.invalidateWatch()
 			m.cancelStatusChord()
+			m.cancelFilterChord()
 			return m, tea.Quit
 		}
 		if m.editing {
@@ -405,6 +413,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.updateSearch(msg)
 			return m, nil
 		}
+		if m.filterArmed {
+			if time.Now().Before(m.filterDeadline) {
+				if filter, ok := filterChordChoice(key); ok {
+					m.cancelFilterChord()
+					m.setFilter(filter)
+					return m, nil
+				}
+			}
+			m.cancelFilterChord()
+			return m, nil
+		}
 		if m.statusArmed {
 			if key == "esc" {
 				m.cancelStatusChord()
@@ -436,6 +455,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, nil
 			}
 			return m, m.armStatusChord()
+		}
+		if key == "f" {
+			return m, m.armFilterChord()
 		}
 		if key == "m" {
 			return m, m.openMetadata()
@@ -515,7 +537,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.selectRow(m.selected - 1)
 		case "G":
 			m.selectRow(len(m.rows) - 1)
-		case "f":
+		case "w":
 			m.toggleFocus()
 			return m, m.scheduleWatch()
 		case "@":
@@ -672,6 +694,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.cancelStatusChord()
 			return m, nil
 		}
+		if m.filterArmed {
+			m.cancelFilterChord()
+			return m, nil
+		}
 		if msg.Action == tea.MouseActionMotion {
 			if !m.loading && (m.err == nil || m.hasLoaded) {
 				x, y, width, height := m.issueViewport()
@@ -693,6 +719,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case statusTickMsg:
 		if m.statusArmed && msg.generation == m.statusGeneration {
 			m.cancelStatusChord()
+		}
+		return m, nil
+	case filterTickMsg:
+		if m.filterArmed && msg.generation == m.filterGeneration {
+			m.cancelFilterChord()
 		}
 		return m, nil
 	case watchTickMsg:
