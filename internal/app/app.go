@@ -59,6 +59,17 @@ type watchTickMsg struct {
 	generation uint64
 	id         uint64
 }
+type statusTickMsg struct {
+	generation uint64
+}
+
+type statusSavedMsg struct {
+	id     string
+	status string
+	issue  beads.Issue
+	err    error
+}
+
 
 type editorExitMsg struct {
 	err error
@@ -99,6 +110,14 @@ type model struct {
 	watchTickPending    bool
 	watchTickID         uint64
 	watchPaused         bool
+	statusArmed         bool
+	statusGeneration    uint64
+	statusDeadline      time.Time
+	statusID            string
+	statusPending       bool
+	statusReloadID      string
+	statusReloadValue   string
+	statusMessage       string
 	editing             bool
 	editError           string
 	editIssue           beads.Issue
@@ -250,6 +269,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if key == "ctrl+c" {
 			m.quitting = true
 			m.invalidateWatch()
+			m.cancelStatusChord()
 			return m, tea.Quit
 		}
 		if m.editing {
@@ -314,6 +334,38 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.searching {
 			m.updateSearch(msg)
 			return m, nil
+		}
+		if m.statusArmed {
+			if key == "esc" {
+				m.cancelStatusChord()
+				return m, nil
+			}
+			if time.Now().Before(m.statusDeadline) {
+				if status, ok := statusChordChoice(key); ok {
+					id := m.statusID
+					m.cancelStatusChord()
+					m.statusPending = true
+					m.statusID = id
+					m.statusMessage = "Updating " + printable(id) + " to " + status + "…"
+					m.pauseWatch()
+					updater := m.loader.(interface {
+						SetStatus(context.Context, string, string) (beads.Issue, error)
+					})
+					ctx := m.ctx
+					return m, func() tea.Msg {
+						issue, err := updater.SetStatus(ctx, id, status)
+						return statusSavedMsg{id: id, status: status, issue: issue, err: err}
+					}
+				}
+			}
+			m.cancelStatusChord()
+			return m, nil
+		}
+		if key == "c" {
+			if m.statusPending {
+				return m, nil
+			}
+			return m, m.armStatusChord()
 		}
 		if key == "m" {
 			return m, m.openMetadata()
@@ -386,6 +438,30 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				return m, tea.Batch(m.startLoad(), m.scheduleWatch(), m.spinner.Tick)
 			}
 		}
+	case statusSavedMsg:
+		if !m.statusPending || msg.id != m.statusID {
+			return m, nil
+		}
+		m.statusPending = false
+		m.statusID = ""
+		if msg.err != nil {
+			m.statusMessage = "Status update failed for " + printable(msg.id) + ": " + printable(msg.err.Error()) + " · inspect the issue before retrying."
+			return m, m.resumeWatch()
+		}
+		if msg.issue.ID != msg.id || msg.issue.Status != msg.status {
+			m.statusMessage = "Status update for " + printable(msg.id) + " returned unexpected issue/status; inspect the issue before retrying."
+			return m, m.resumeWatch()
+		}
+		for i := range m.issues {
+			if m.issues[i].ID == msg.id {
+				m.issues[i] = msg.issue
+				m.reconcileIssues(m.issues)
+				break
+			}
+		}
+		m.statusReloadID, m.statusReloadValue = msg.id, msg.status
+		m.statusMessage = "Status " + printable(msg.status) + " saved for " + printable(msg.id) + "; refreshing…"
+		return m, m.resumeWatch()
 	case createdMsg:
 		if !m.creationPending {
 			return m, nil
@@ -445,6 +521,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.editing || m.searching || m.metadataOpen || m.creationOpen || m.labelsOpen {
 			return m, nil
 		}
+		if m.statusArmed {
+			m.cancelStatusChord()
+			return m, nil
+		}
 		if msg.Action == tea.MouseActionMotion && !m.loading && (m.err == nil || m.hasLoaded) {
 			x, y, width, height := m.issueViewport()
 			if msg.X >= x && msg.X < x+width && msg.Y >= y && msg.Y < y+height {
@@ -459,6 +539,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.ensureSelectedVisible()
 		m.clampDetailsScroll()
 		m.clampMetadataScroll()
+	case statusTickMsg:
+		if m.statusArmed && msg.generation == m.statusGeneration {
+			m.cancelStatusChord()
+		}
+		return m, nil
 	case watchTickMsg:
 		if msg.generation != m.watchGeneration || msg.id != m.watchTickID || !m.watchTickPending || m.focusRootID == "" || m.watchPaused || m.ctx.Err() != nil {
 			return m, nil
@@ -497,6 +582,25 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.reconcileIssues(msg.issues)
 			if wasFocused && m.focusRootID == "" {
 				m.invalidateWatch()
+			}
+			if m.statusReloadID != "" {
+				id, status := m.statusReloadID, m.statusReloadValue
+				m.statusReloadID, m.statusReloadValue = "", ""
+				found := false
+				for i := range m.issues {
+					if m.issues[i].ID == id {
+						found = true
+						if m.issues[i].Status == status {
+							m.statusMessage = "Status " + printable(status) + " saved for " + printable(id) + "."
+						} else {
+							m.statusMessage = "Status changed for " + printable(id) + " during refresh; inspect the issue before retrying."
+						}
+						break
+					}
+				}
+				if !found {
+					m.statusMessage = "Updated issue " + printable(id) + " is missing from the refreshed list; inspect the issue before retrying."
+				}
 			}
 			if m.labelsReloadID != "" {
 				id := m.labelsReloadID
@@ -574,6 +678,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if msg.err != nil && m.labelsReloadID != "" {
 			m.labelsError = "Labels were saved for " + printable(m.labelsReloadID) + ", but reload failed: " + msg.err.Error() + ". Enter retries reload; Esc closes."
 			m.labelsReloadID = ""
+		}
+		if msg.err != nil && m.statusReloadID != "" {
+			m.statusMessage = "Saved " + printable(m.statusReloadID) + "; reload failed: " + printable(msg.err.Error()) + " · r retries; don't repeat update."
+			m.statusReloadID, m.statusReloadValue = "", ""
 		}
 	case metadataMsg:
 		if m.metadataOpen && msg.generation == m.metadataGeneration && msg.id == m.metadataID && msg.id == m.selectedID() {

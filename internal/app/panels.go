@@ -90,10 +90,17 @@ func (m model) footerHeight() int {
 	if m.height < 3 {
 		return 0
 	}
-	if m.editError == "" {
+	if m.editError == "" && (m.searching || m.statusArmed) {
 		return 1
 	}
-	lines := strings.Count(ansi.Hardwrap(printable(m.editError), max(1, m.width), false), "\n") + 1
+	message := m.editError
+	if message == "" {
+		message = m.statusMessage
+	}
+	if message == "" {
+		return 1
+	}
+	lines := strings.Count(ansi.Hardwrap(printable(message), max(1, m.width), false), "\n") + 1
 	return min(lines, max(1, m.height-2))
 }
 
@@ -130,7 +137,7 @@ func (m model) renderPanels() string {
 	}
 	footerHeight := max(1, m.height) - issues.height
 	if footerHeight > 0 {
-		footer := "NORMAL · j/k issues · d/u details · m metadata · l labels · e edit · n create · / search · ]/[ matches · gg/G first/last · f focus · @ parent · r reload · q quit"
+		footer := "NORMAL · j/k issues · d/u details · c status · m metadata · l labels · e edit · n create · / search · ]/[ matches · gg/G first/last · f focus · @ parent · r reload · q quit"
 		if m.editError != "" {
 			footer = printable(m.editError)
 		} else if m.searching {
@@ -143,6 +150,10 @@ func (m model) renderPanels() string {
 					footer += fmt.Sprintf(" · %d matches", count)
 				}
 			}
+		} else if m.statusArmed {
+			footer = "STATUS " + printable(m.statusID) + " · c closed · o open · i in_progress · b blocked · Esc cancel · 1s"
+		} else if m.statusMessage != "" {
+			footer = m.statusMessage
 		} else if m.err != nil && m.hasLoaded {
 			label := "Reload failed: "
 			if m.focusRootID != "" {
@@ -152,7 +163,7 @@ func (m model) renderPanels() string {
 		} else if m.feedback != "" {
 			footer = m.feedback
 		}
-		if m.editError != "" {
+		if m.editError != "" || (m.statusMessage != "" && !m.searching && !m.statusArmed) {
 			wrapped := strings.Split(ansi.Hardwrap(footer, max(1, m.width), false), "\n")
 			for _, line := range wrapped[:min(len(wrapped), footerHeight)] {
 				lines = append(lines, fit(line, max(1, m.width)))
