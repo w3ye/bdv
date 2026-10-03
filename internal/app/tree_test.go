@@ -139,7 +139,7 @@ func TestCollapsedRefreshReparentSelectionAndScroll(t *testing.T) {
 	if m.selectedID() != "c" || m.isCollapsed("b") || m.visibleIssueStart() > m.selected {
 		t.Fatalf("hidden selection was not revealed by ID: %q", m.selectedID())
 	}
-	m.selectRow(4) // e
+	m.selectRow(4)              // e
 	m.collapsed[""]["b"] = true // user collapses b after moving selection away
 	m.reconcileIssues(m.issues)
 	m.reconcileIssues([]beads.Issue{
@@ -259,7 +259,7 @@ func TestCollapsedFocusedSearchWatchAndParentReveal(t *testing.T) {
 	m = navigate(m, "j") // b
 	m = navigate(m, "w")
 	m.collapsed = map[string]map[string]bool{"": {"a": true}} // preserve unrelated full scope while focused
-	m = navigate(m, "z") // b collapsed only in focused scope
+	m = navigate(m, "z")                                      // b collapsed only in focused scope
 	m = navigate(m, "/")
 	for _, key := range "outside" {
 		m = navigate(m, string(key))

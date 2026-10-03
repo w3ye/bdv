@@ -67,7 +67,6 @@ type filterTickMsg struct {
 	generation uint64
 }
 
-
 type statusSavedMsg struct {
 	id     string
 	status string

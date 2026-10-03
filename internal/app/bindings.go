@@ -116,6 +116,7 @@ var filterBindings = []Binding{
 	{"esc", "cancel (1s timeout)", "Filter", "cancel"},
 	{"ctrl+c", "quit", "Application", "quit-force"},
 }
+
 // During editor handoff there are no bdv shortcuts: the external process owns
 // the terminal until it exits.
 var editorBindings = []Binding{}
@@ -125,17 +126,28 @@ var editorBindings = []Binding{}
 // shortcut labels or guessing which layer receives keystrokes.
 func Bindings(mode BindingMode) []Binding {
 	switch mode {
-	case ModeNormal: return normalBindings
-	case ModeSearch: return searchBindings
-	case ModeMetadata: return metadataBindings
-	case ModeCreation: return creationBindings
-	case ModeCreationField: return creationFieldBindings
-	case ModeLabels: return labelBindings
-	case ModeDelete: return deleteBindings
-	case ModeStatus: return statusBindings
-	case ModeFilter: return filterBindings
-	case ModeEditor: return editorBindings
-	default: return nil
+	case ModeNormal:
+		return normalBindings
+	case ModeSearch:
+		return searchBindings
+	case ModeMetadata:
+		return metadataBindings
+	case ModeCreation:
+		return creationBindings
+	case ModeCreationField:
+		return creationFieldBindings
+	case ModeLabels:
+		return labelBindings
+	case ModeDelete:
+		return deleteBindings
+	case ModeStatus:
+		return statusBindings
+	case ModeFilter:
+		return filterBindings
+	case ModeEditor:
+		return editorBindings
+	default:
+		return nil
 	}
 }
 
@@ -235,13 +247,13 @@ func creationFooter() string {
 }
 
 var (
-	normalBindingFooter = BindingSummary(ModeNormal)
-	statusBindingFooter = strings.TrimPrefix(BindingSummary(ModeStatus), string(ModeStatus))
-	filterBindingFooter = BindingSummary(ModeFilter)
-	creationBindingFooter = creationFooter()
+	normalBindingFooter        = BindingSummary(ModeNormal)
+	statusBindingFooter        = strings.TrimPrefix(BindingSummary(ModeStatus), string(ModeStatus))
+	filterBindingFooter        = BindingSummary(ModeFilter)
+	creationBindingFooter      = creationFooter()
 	creationFieldBindingFooter = strings.TrimPrefix(BindingSummary(ModeCreationField), string(ModeCreationField))
-	metadataBindingFooter = BindingSummary(ModeMetadata)
-	labelBindingFooter = BindingSummary(ModeLabels)
-	deleteBindingFooter = BindingSummary(ModeDelete)
+	metadataBindingFooter      = BindingSummary(ModeMetadata)
+	labelBindingFooter         = BindingSummary(ModeLabels)
+	deleteBindingFooter        = BindingSummary(ModeDelete)
 )
 var normalFirstChord = BindingKey(ModeNormal, "first")

@@ -28,7 +28,7 @@ func TestHoverCollapsePriorityAndBranchAffordances(t *testing.T) {
 	m := branchModel()
 	x, y, _, _ := m.issueViewport()
 	m = moveMouse(m, x, y+2) // c
-	m.selected = 0          // unrelated keyboard selection, before another mouse motion
+	m.selected = 0           // unrelated keyboard selection, before another mouse motion
 	m = navigate(m, "z")
 	if m.selectedID() != "c" || !m.isCollapsed("c") || len(m.rows) != 4 {
 		t.Fatalf("hovered branch did not take priority: selected=%s rows=%d", m.selectedID(), len(m.rows))
@@ -105,7 +105,7 @@ func TestHoveredCollapseKeepsParentVisibleInCompactViewport(t *testing.T) {
 	m.selectRow(2)
 	x, y, _, _ := m.issueViewport()
 	m = moveMouse(m, x, y) // c is the scrolled visible row
-	m.selected = 0          // unrelated prior selection
+	m.selected = 0         // unrelated prior selection
 	m = navigate(m, "z")
 	if m.selectedID() != "c" || !m.isCollapsed("c") || m.selected != m.visibleIssueStart() {
 		t.Fatalf("collapsed parent not selected and visible: id=%s scroll=%d", m.selectedID(), m.visibleIssueStart())

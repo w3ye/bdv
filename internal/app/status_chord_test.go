@@ -159,11 +159,17 @@ func TestStatusChordModalIsolationAndFailure(t *testing.T) {
 	for _, modal := range []string{"search", "creation", "labels", "metadata", "editing"} {
 		m := readyStatusModel(l)
 		switch modal {
-		case "search": m.searching = true
-		case "creation": m.creationOpen = true; m.creation = newCreationForm()
-		case "labels": m.labelsOpen = true
-		case "metadata": m.metadataOpen = true
-		case "editing": m.editing = true
+		case "search":
+			m.searching = true
+		case "creation":
+			m.creationOpen = true
+			m.creation = newCreationForm()
+		case "labels":
+			m.labelsOpen = true
+		case "metadata":
+			m.metadataOpen = true
+		case "editing":
+			m.editing = true
 		}
 		m, _ = pressStatus(m, "c")
 		if m.statusArmed || len(l.writes) != 0 {

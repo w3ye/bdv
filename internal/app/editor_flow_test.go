@@ -57,6 +57,29 @@ func (l *editorLoader) Update(_ context.Context, id string, title, body *string)
 	return nil
 }
 
+// titleObserver reports the first rendered frame containing the persisted title.
+// Waiting for rendering avoids quitting between the editor write and async reload.
+type titleObserver struct {
+	seen   chan struct{}
+	suffix string
+}
+
+func (o *titleObserver) Write(p []byte) (int, error) {
+	text := o.suffix + string(p)
+	if strings.Contains(text, "From child") {
+		select {
+		case o.seen <- struct{}{}:
+		default:
+		}
+	}
+	if len(text) > len("From child") {
+		o.suffix = text[len(text)-len("From child"):]
+	} else {
+		o.suffix = text
+	}
+	return len(p), nil
+}
+
 func editorModel(t *testing.T, loader *editorLoader) model {
 	t.Helper()
 	m := legacyModel(context.Background(), loader)
@@ -309,7 +332,8 @@ func TestEditorHandoffRealProgram(t *testing.T) {
 	} else {
 		t.Setenv("EDITOR", "'"+os.Args[0]+"' -test.run=TestEditorProcessHelper -- 'argument with spaces'")
 	}
-	program := tea.NewProgram(m, tea.WithInput(input), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignalHandler())
+	output := &titleObserver{seen: make(chan struct{}, 1)}
+	program := tea.NewProgram(m, tea.WithInput(input), tea.WithOutput(output), tea.WithoutSignalHandler())
 	type result struct {
 		final tea.Model
 		err   error
@@ -333,24 +357,27 @@ func TestEditorHandoffRealProgram(t *testing.T) {
 			t.Fatal("real editor process stalled during terminal handoff")
 		}
 	}
-	deadline := time.After(5 * time.Second)
-	for {
-		program.Send(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
-		select {
-		case r := <-done:
-			if r.err != nil {
-				t.Fatal(r.err)
-			}
-			final := r.final.(model)
-			if final.rows[0].Issue.Title != "From child" || final.selectedID() != "a" {
-				t.Fatalf("terminal did not restore updated issue: %+v", final)
-			}
-			return
-		case <-deadline:
-			program.Kill()
-			t.Fatal("terminal was not restored after editor exit")
-		case <-time.After(20 * time.Millisecond):
+	select {
+	case <-output.seen:
+	case r := <-done:
+		t.Fatalf("editor quit before updated issue appeared: %v", r.err)
+	case <-time.After(5 * time.Second):
+		program.Kill()
+		t.Fatal("terminal did not render persisted issue after editor exit")
+	}
+	program.Send(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'q'}})
+	select {
+	case r := <-done:
+		if r.err != nil {
+			t.Fatal(r.err)
 		}
+		final := r.final.(model)
+		if final.rows[0].Issue.Title != "From child" || final.selectedID() != "a" {
+			t.Fatalf("terminal did not restore updated issue: %+v", final)
+		}
+	case <-time.After(5 * time.Second):
+		program.Kill()
+		t.Fatal("terminal was not restored after editor exit")
 	}
 }
 
