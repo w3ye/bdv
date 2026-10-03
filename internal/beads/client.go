@@ -1,0 +1,283 @@
+// Package beads adapts the supported bd JSON CLI without accessing its storage.
+package beads
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os/exec"
+	"path/filepath"
+	"strings"
+	"time"
+)
+
+// Issue preserves stored status strings and optional audit metadata. Nil times
+// and priority mean unavailable; StartedAt is never inferred from other fields.
+type Issue struct {
+	ID                 string     `json:"id"`
+	Title              string     `json:"title"`
+	Description        string     `json:"description"`
+	Status             string     `json:"status"`
+	IssueType          string     `json:"issue_type"`
+	Priority           *int       `json:"priority"`
+	Labels             []string   `json:"labels"`
+	Parent             string     `json:"parent"`
+	Owner              string     `json:"owner"`
+	Assignee           string     `json:"assignee"`
+	CreatedBy          string     `json:"created_by"`
+	AcceptanceCriteria string     `json:"acceptance_criteria"`
+	Notes              string     `json:"notes"`
+	Revision           string     `json:"revision"`
+	CreatedAt          *time.Time `json:"-"`
+	UpdatedAt          *time.Time `json:"-"`
+	StartedAt          *time.Time `json:"-"`
+	ClosedAt           *time.Time `json:"-"`
+	Dependencies       []Edge     `json:"-"`
+	Dependents         []Edge     `json:"-"`
+}
+
+// Edge always points from the referencing issue to its prerequisite/parent.
+// Type is kept verbatim, including relation types the application doesn't know.
+// RelatedIssue is present for show records; it can be a partial CLI stub.
+type Edge struct {
+	IssueID      string     `json:"issue_id"`
+	DependsOnID  string     `json:"depends_on_id"`
+	Type         string     `json:"type"`
+	CreatedAt    *time.Time `json:"-"`
+	CreatedBy    string     `json:"created_by"`
+	Metadata     string     `json:"metadata"`
+	RelatedIssue *Issue     `json:"-"`
+}
+
+// Client runs each command in the selected project. Construction does no IO;
+// callers can perform Load in their asynchronous UI worker with its own context.
+type Client struct{ directory string }
+
+func NewClient(directory string) *Client { return &Client{directory: directory} }
+
+// Load discovers the active project before reading every issue, including closed
+// and normally hidden classes. It does not use embedded-backend offset paging.
+func (c *Client) Load(ctx context.Context) ([]Issue, error) {
+	output, err := c.run(ctx, true, nil, "where", "--json")
+	if err != nil {
+		return nil, err
+	}
+	var project struct {
+		Path string `json:"path"`
+	}
+	if err := json.Unmarshal(output, &project); err != nil {
+		return nil, fmt.Errorf("bd where returned invalid JSON: %w", err)
+	}
+	if project.Path == "" {
+		return nil, errors.New("bd where returned no project path; select a beads project or run bd init there")
+	}
+	output, err = c.run(ctx, true, nil, "list", "--all", "--limit", "0", "--max-rows", "0", "--include-gates", "--include-infra", "--include-templates", "--json")
+	if err != nil {
+		return nil, err
+	}
+	return decodeIssues(output, false, "list")
+}
+
+func (c *Client) Show(ctx context.Context, id string) (Issue, error) {
+	if err := validateID(id); err != nil {
+		return Issue{}, err
+	}
+	output, err := c.run(ctx, true, nil, "show", "--json", "--include-dependents", "--id="+id)
+	if err != nil {
+		return Issue{}, err
+	}
+	issues, err := decodeIssues(output, true, "show")
+	if err != nil {
+		return Issue{}, err
+	}
+	if len(issues) != 1 || issues[0].ID != id {
+		return Issue{}, fmt.Errorf("bd show did not return exactly the requested issue %q", id)
+	}
+	return issues[0], nil
+}
+
+// Update writes only supplied fields, together in one command. Callers supply
+// changed values and should re-read Show after success; bd's write JSON is not
+// used as an optimistic concurrency guarantee or a complete issue response.
+func (c *Client) Update(ctx context.Context, id string, title *string, description *string) error {
+	if title == nil && description == nil {
+		return nil
+	}
+	if err := validateID(id); err != nil {
+		return err
+	}
+	args := []string{"update", "--json"}
+	if title != nil {
+		args = append(args, "--title", *title)
+	}
+	if description != nil {
+		args = append(args, "--body-file", "-")
+		if *description == "" {
+			args = append(args, "--allow-empty-description")
+		}
+	}
+	// Cobra's -- boundary prevents a flag-looking ID being parsed as an option.
+	args = append(args, "--", id)
+	_, err := c.run(ctx, false, description, args...)
+	return err
+}
+
+func validateID(id string) error {
+	if strings.TrimSpace(id) == "" {
+		return errors.New("an explicit nonempty issue ID is required; last-touched fallback is not supported")
+	}
+	return nil
+}
+
+func (c *Client) run(ctx context.Context, readonly bool, body *string, args ...string) ([]byte, error) {
+	if strings.TrimSpace(c.directory) == "" {
+		return nil, errors.New("select a beads project directory before running bd")
+	}
+	directory, err := filepath.Abs(c.directory)
+	if err != nil {
+		return nil, fmt.Errorf("resolve beads project directory: %w", err)
+	}
+	base := []string{"-C", directory, "--sandbox"}
+	if readonly {
+		base = append(base, "--readonly")
+	}
+	cmd := exec.CommandContext(ctx, "bd", append(base, args...)...)
+	cmd.Dir = directory
+	if body != nil {
+		cmd.Stdin = strings.NewReader(*body)
+	}
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout, cmd.Stderr = &stdout, &stderr
+	if err := cmd.Run(); err != nil {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("bd %s canceled: %w", args[0], ctx.Err())
+		}
+		if errors.Is(err, exec.ErrNotFound) {
+			return nil, fmt.Errorf("bd CLI not found; install bd and ensure it is on PATH: %w", err)
+		}
+		return nil, fmt.Errorf("bd %s in %q failed: %w; %s", args[0], c.directory, err, strings.TrimSpace(stderr.String()))
+	}
+	return stdout.Bytes(), nil
+}
+
+// The wire relationships differ between list (edges) and show (issue records).
+// Keep those decoders distinct while sharing the common issue field contract.
+type issueFields Issue
+type wireIssue struct {
+	issueFields
+	CreatedAt      *string           `json:"created_at"`
+	UpdatedAt      *string           `json:"updated_at"`
+	StartedAt      *string           `json:"started_at"`
+	ClosedAt       *string           `json:"closed_at"`
+	DependencyType string            `json:"dependency_type"`
+	Dependencies   []json.RawMessage `json:"dependencies"`
+	Dependents     []json.RawMessage `json:"dependents"`
+}
+
+func decodeIssues(output []byte, show bool, operation string) ([]Issue, error) {
+	var rows []wireIssue
+	if err := json.Unmarshal(output, &rows); err != nil {
+		return nil, fmt.Errorf("bd %s returned invalid JSON: %w", operation, err)
+	}
+	if rows == nil {
+		return nil, fmt.Errorf("bd %s returned invalid JSON issue array (null)", operation)
+	}
+	result := make([]Issue, 0, len(rows))
+	for _, row := range rows {
+		issue, err := row.issue(show)
+		if err != nil {
+			return nil, fmt.Errorf("bd %s returned invalid JSON issue %q: %w", operation, row.ID, err)
+		}
+		if issue.ID == "" {
+			return nil, fmt.Errorf("bd %s returned an issue without an ID", operation)
+		}
+		result = append(result, issue)
+	}
+	return result, nil
+}
+
+func (w wireIssue) issue(show bool) (Issue, error) {
+	issue := Issue(w.issueFields)
+	for _, field := range []struct {
+		raw    *string
+		target **time.Time
+	}{
+		{w.CreatedAt, &issue.CreatedAt}, {w.UpdatedAt, &issue.UpdatedAt},
+		{w.StartedAt, &issue.StartedAt}, {w.ClosedAt, &issue.ClosedAt},
+	} {
+		parsed, err := timestamp(field.raw)
+		if err != nil {
+			return Issue{}, err
+		}
+		*field.target = parsed
+	}
+	var err error
+	issue.Dependencies, err = decodeEdges(w.Dependencies, issue.ID, false, show)
+	if err != nil {
+		return Issue{}, err
+	}
+	issue.Dependents, err = decodeEdges(w.Dependents, issue.ID, true, show)
+	return issue, err
+}
+
+func decodeEdges(rows []json.RawMessage, id string, incoming, show bool) ([]Edge, error) {
+	if rows == nil {
+		return nil, nil
+	}
+	edges := make([]Edge, 0, len(rows))
+	for _, raw := range rows {
+		var edge Edge
+		if show {
+			var related wireIssue
+			if err := json.Unmarshal(raw, &related); err != nil {
+				return nil, err
+			}
+			issue, err := related.issue(true)
+			if err != nil {
+				return nil, err
+			}
+			if issue.ID == "" {
+				return nil, errors.New("related issue missing ID")
+			}
+			edge = Edge{IssueID: id, DependsOnID: issue.ID, Type: related.DependencyType, RelatedIssue: &issue}
+			if incoming {
+				edge.IssueID, edge.DependsOnID = issue.ID, id
+			}
+		} else {
+			var wire struct {
+				Edge
+				CreatedAt *string `json:"created_at"`
+			}
+			if err := json.Unmarshal(raw, &wire); err != nil {
+				return nil, err
+			}
+			edge = wire.Edge
+			var err error
+			edge.CreatedAt, err = timestamp(wire.CreatedAt)
+			if err != nil {
+				return nil, err
+			}
+			if edge.IssueID == "" || edge.DependsOnID == "" {
+				return nil, errors.New("list relationship missing issue_id or depends_on_id")
+			}
+		}
+		edges = append(edges, edge)
+	}
+	return edges, nil
+}
+
+func timestamp(raw *string) (*time.Time, error) {
+	if raw == nil || *raw == "" {
+		return nil, nil
+	}
+	value, err := time.Parse(time.RFC3339Nano, *raw)
+	if err != nil {
+		return nil, fmt.Errorf("invalid timestamp %q: %w", *raw, err)
+	}
+	if value.IsZero() {
+		return nil, nil
+	}
+	return &value, nil
+}

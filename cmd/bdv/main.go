@@ -1,0 +1,35 @@
+package main
+
+import (
+	"context"
+	"fmt"
+	"os"
+
+	"bdv/internal/app"
+	"bdv/internal/beads"
+)
+
+func main() {
+	if err := run(os.Args[1:]); err != nil {
+		fmt.Fprintln(os.Stderr, "bdv:", err)
+		os.Exit(1)
+	}
+}
+
+func run(args []string) error {
+	if len(args) > 1 {
+		return fmt.Errorf("usage: bdv [project-directory]")
+	}
+	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
+		fmt.Fprintln(os.Stdout, "Usage: bdv [project-directory]\n\nLoads issues from the current directory by default.\nKeys: q / Ctrl+C quit; r retry / reload.")
+		return nil
+	}
+	directory, err := os.Getwd()
+	if len(args) == 1 {
+		directory, err = args[0], nil
+	}
+	if err != nil {
+		return fmt.Errorf("find current directory: %w", err)
+	}
+	return app.Run(context.Background(), beads.NewClient(directory))
+}
