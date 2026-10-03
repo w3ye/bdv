@@ -249,6 +249,18 @@ from the respective issue fields and retain their RFC3339 timezone and
 fractional seconds. In particular, absent `started_at` is never inferred
 from `updated_at` or the issue status.
 
+Press `m` on a selected issue to open a modal flyover. Its heading shows the
+visible line range when metadata exceeds its viewport; `j/k` or arrow keys
+move one line and `d/u` or Page Down/Up move half a viewport. `m` or Esc closes
+it. Background keys (including `q`, `r`, `f`, `e`, `/`, and `@`) and mouse
+selection do nothing while open; Ctrl+C still exits the program. Closing
+preserves the selected issue, Details position, and focus/search context.
+Resize reflows and clamps the metadata viewport. The flyover starts from
+the complete loaded list and fetches richer Show data asynchronously when
+available; Show failures appear in the flyover without removing list-derived
+metadata. Results for a closed or different issue cannot replace the current
+flyover.
+
 ## Timestamps and missing values
 
 This task's actual list and top-level show audit fields were:

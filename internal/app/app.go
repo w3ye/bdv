@@ -68,6 +68,12 @@ type editorPersistedMsg struct {
 	changed bool
 	err     error
 }
+type metadataMsg struct {
+	id         string
+	generation uint64
+	issue      beads.Issue
+	err        error
+}
 
 type model struct {
 	initialized         *bool
@@ -93,6 +99,14 @@ type model struct {
 	selected            int
 	scroll              int
 	detailsScroll       int
+	metadataOpen        bool
+	metadataID          string
+	metadataScroll      int
+	metadataShown       *beads.Issue
+	metadataError       string
+	metadataPending     bool
+	metadataGeneration  uint64
+	metadataCancel      context.CancelFunc
 	detailsCache        *detailRenderCache
 	feedback            string
 	searching           bool
@@ -201,9 +215,27 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.editing {
 			return m, nil
 		}
+		if m.metadataOpen {
+			switch key {
+			case "m", "esc":
+				m.closeMetadata()
+			case "j", "down":
+				m.scrollMetadata(1)
+			case "k", "up":
+				m.scrollMetadata(-1)
+			case "d", "pgdown":
+				m.scrollMetadata(max(1, m.metadataGeometry().rows/2))
+			case "u", "pgup":
+				m.scrollMetadata(-max(1, m.metadataGeometry().rows/2))
+			}
+			return m, nil
+		}
 		if m.searching {
 			m.updateSearch(msg)
 			return m, nil
+		}
+		if key == "m" {
+			return m, m.openMetadata()
 		}
 		if key == "q" {
 			m.quitting = true
@@ -286,7 +318,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.resumeWatch()
 	case tea.MouseMsg:
-		if m.editing || m.searching {
+		if m.editing || m.searching || m.metadataOpen {
 			return m, nil
 		}
 		if msg.Action == tea.MouseActionMotion && !m.loading && (m.err == nil || m.hasLoaded) {
@@ -302,6 +334,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = max(1, msg.Width), max(1, msg.Height)
 		m.ensureSelectedVisible()
 		m.clampDetailsScroll()
+		m.clampMetadataScroll()
 	case watchTickMsg:
 		if msg.generation != m.watchGeneration || msg.id != m.watchTickID || !m.watchTickPending || m.focusRootID == "" || m.watchPaused || m.ctx.Err() != nil {
 			return m, nil
@@ -341,7 +374,23 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.searchOriginScroll, m.searchOriginDetails = m.scroll, m.detailsScroll
 				m.previewSearch()
 			}
+			if m.metadataOpen {
+				return m, m.refreshMetadata()
+			}
 		}
+	case metadataMsg:
+		if m.metadataOpen && msg.generation == m.metadataGeneration && msg.id == m.metadataID && msg.id == m.selectedID() {
+			m.metadataPending = false
+			m.metadataCancel = nil
+			if msg.err != nil {
+				m.metadataError = msg.err.Error()
+			} else {
+				m.metadataShown = &msg.issue
+				m.metadataError = ""
+			}
+			m.clampMetadataScroll()
+		}
+		return m, nil
 	case spinner.TickMsg:
 		if m.loading {
 			var cmd tea.Cmd
@@ -767,5 +816,9 @@ func (m model) View() string {
 	if m.quitting {
 		return ""
 	}
-	return m.renderPanels()
+	view := m.renderPanels()
+	if m.metadataOpen {
+		return m.renderMetadata(view)
+	}
+	return view
 }
