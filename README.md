@@ -31,30 +31,9 @@ The left **Issues** panel initially shows exactly issues with raw type `task` an
 
 Parent rows show `▾` when expanded and `▸` when collapsed; leaves show no branch marker. Collapsing hides only descendants of matching branches, not the selected parent or any issues in `bd`. Press `z` again to expand; nested collapsed branches retain their own state. Collapse state is independent for the full tree and each focused root. Search runs in the current filtered/focused scope (including collapsed descendants). Searching a collapsed match or restoring a selected issue after refresh reveals only its ancestor path; unrelated branches stay collapsed. `@` can reveal a hidden real parent by switching to the `all` view with feedback; ordinary search/navigation never does so. A leaf does nothing and shows a short footer message.
 
-### Normal-mode controls
+### Keyboard modes and controls
 
-| Key / action | Behavior |
-| --- | --- |
-| `j` / `k` | Select next / previous issue; Details follows the selection. |
-| `gg` / `G` | Select first / last issue in the current tree or focused subtree. Press `g` twice. |
-| `d` / `u` | Scroll **Details** down / up by half a viewport, without moving the issue selection. |
-| `D` | Preview and confirm deletion of exactly the selected issue (uppercase; `d` still scrolls Details). |
-| `/` | Open incremental search prompt. |
-| `Enter` / `Esc` | Confirm / cancel **while in the search prompt**; in the creation form they leave a focused field or act on the unfocused form. |
-| `]` / `[` | Move forward / backward through confirmed search matches, wrapping at the ends. |
-| `n` | Open the issue creation form. |
-| `c` then `c` / `o` / `i` / `b` | Within one second, set the selected issue to closed / open / in_progress / blocked. |
-| `f` then `a` / `b` / `c` / `i` | Within one second, show all / blocked / closed / in_progress issues; `Esc`, another key, or timeout cancels. |
-| `w` | Focus the selected issue and descendants; press again to return to the full tree. |
-| `W` | Toggle live watching on / off in any filter or focused view; `w` never changes watch state. |
-| `z` | Collapse / expand the parent under a valid Issues mouse hover, otherwise the selected parent; keep that parent selected and visible. |
-| `@` | Select the selected issue's parent, if present. |
-| `e` | Open the selected issue's title/description in an external editor. |
-| `l` | Edit the selected issue's labels in a modal, single-line input. |
-| `m` | Open the selected issue's metadata flyover. |
-| `r` | Reload issues or retry a failed load. |
-| `q` / `Ctrl+C` | Quit in normal mode. |
-| Mouse hover | Select a visible Issues row and target it for `z`, if your terminal forwards mouse-motion events. Leaving the Issues rows (including borders, blank rows, footer or Details) clears the target; keyboard navigation, refresh and resize also clear it. |
+Run `bdv --help` for the complete, grouped key catalog; the same catalog supplies normal-mode and modal footers. **Normal** owns navigation, search initiation, issue actions and watch/filter controls. **Search** owns its query until Enter or Esc. **Metadata**, **Labels**, **Delete**, and the unfocused **Creation** form own their modal keys; a focused creation field owns text editing instead. The one-second **Status** and **Filter** chords own the next key and cancel on an unrelated key. The external **Editor** owns keyboard input until it exits. Ctrl+C quits in every bdv-owned mode; while an external editor runs its own keys take precedence. All other normal shortcuts are suppressed while another mode is active. Printable characters in search, label, delete and focused creation fields are literal input, even when they are normal-mode shortcuts. Mouse hover selects a visible Issues row and targets `z` if your terminal forwards mouse-motion events; leaving Issues rows (including borders, blank rows, footer or Details) clears the target. Keyboard navigation, refresh and resize also clear it.
 
 Search matches *literal* substrings of issue **IDs or titles**, including collapsed descendants within the current filtered and focused scope; it is not a regular expression, does not search descriptions, and never filters the hierarchy. Typing in `/` previews the next match at/after your original selection (wrapping to the first), revealing only its collapsed ancestors, highlighting matching text and showing a match count. A query with any uppercase letter is case-sensitive; an all-lowercase query matches without regard to case. `Enter` confirms the query and keeps the selected match visible; `Esc` cancels the prompt and restores the original selection, Issues scroll, Details scroll and preview-expanded branches without replacing the previous confirmed query. Backspace removes a character. A query with no matches returns to the original selection and displays `No matches`. `]`/`[` search the current scope only and reveal collapsed matches as selected; if no query was confirmed, they do nothing.
 

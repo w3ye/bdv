@@ -140,7 +140,7 @@ func (m model) renderMetadata(background string) string {
 		}
 	}
 	if m.footerHeight() > 0 {
-		lines[len(lines)-1] = fit("METADATA · j/k or ↑/↓ line · d/u or PgDn/PgUp half page · m/Esc close · Ctrl+C quit", max(1, m.width))
+		lines[len(lines)-1] = fit(metadataBindingFooter, max(1, m.width))
 	}
 	return strings.Join(lines, "\n")
 }

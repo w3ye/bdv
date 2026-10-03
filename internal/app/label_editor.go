@@ -158,7 +158,7 @@ func (m model) renderLabels(background string) string {
 		}
 	}
 	if m.footerHeight() > 0 {
-		footer := "LABELS · comma-separated · Enter save · Esc cancel · ←/→ Home/End Backspace/Delete edit"
+		footer := labelBindingFooter
 		if m.labelsPending {
 			footer = "LABELS · saving… · Ctrl+C quit"
 		} else if m.labelsSavedID != "" {

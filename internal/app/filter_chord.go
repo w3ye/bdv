@@ -7,14 +7,14 @@ import (
 )
 
 func filterChordChoice(key string) (issueFilter, bool) {
-	switch key {
-	case "a":
+	switch BindingAction(ModeFilter, key) {
+	case "all":
 		return filterAll, true
-	case "b":
+	case "blocked":
 		return filterBlocked, true
-	case "c":
+	case "closed":
 		return filterClosed, true
-	case "i":
+	case "in_progress":
 		return filterInProgress, true
 	default:
 		return filterOpenTasks, false

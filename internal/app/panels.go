@@ -143,7 +143,7 @@ func (m model) renderPanels() string {
 	}
 	footerHeight := max(1, m.height) - issues.height
 	if footerHeight > 0 {
-		footer := "NORMAL · W watch on/off · w focus · j/k issues · z branch (hover/selected) · d/u details · D delete · c status · f filter · m metadata · l labels · e edit · n create · / search · ]/[ matches · gg/G first/last · @ parent · r reload · q quit"
+		footer := normalBindingFooter
 		if m.editError != "" {
 			footer = printable(m.editError)
 		} else if m.searching {
@@ -157,9 +157,9 @@ func (m model) renderPanels() string {
 				}
 			}
 		} else if m.statusArmed {
-			footer = "STATUS " + printable(m.statusID) + " · c closed · o open · i in_progress · b blocked · Esc cancel · 1s"
+			footer = string(ModeStatus) + " " + printable(m.statusID) + statusBindingFooter
 		} else if m.filterArmed {
-			footer = "FILTER · a all · b blocked · c closed · i in_progress · Esc cancel · 1s"
+			footer = filterBindingFooter
 		} else if m.statusMessage != "" {
 			footer = m.statusMessage
 		} else if m.err != nil && m.hasLoaded {

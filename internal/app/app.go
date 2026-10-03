@@ -355,10 +355,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		key := msg.String()
-		if key != "z" {
+		normalAction := BindingAction(ModeNormal, key)
+		if normalAction != "branch" {
 			m.hoveredID = ""
 		}
-		if key == "ctrl+c" {
+		if normalAction == "quit-force" {
 			m.quitting = true
 			m.invalidateWatch()
 			m.cancelStatusChord()
@@ -413,16 +414,16 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, m.updateLabels(msg)
 		}
 		if m.metadataOpen {
-			switch key {
-			case "m", "esc":
+			switch BindingAction(ModeMetadata, key) {
+			case "close":
 				m.closeMetadata()
-			case "j", "down":
+			case "line-down":
 				m.scrollMetadata(1)
-			case "k", "up":
+			case "line-up":
 				m.scrollMetadata(-1)
-			case "d", "pgdown":
+			case "page-down":
 				m.scrollMetadata(max(1, m.metadataGeometry().rows/2))
-			case "u", "pgup":
+			case "page-up":
 				m.scrollMetadata(-max(1, m.metadataGeometry().rows/2))
 			}
 			return m, nil
@@ -468,24 +469,25 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.cancelStatusChord()
 			return m, nil
 		}
-		if key == "c" {
+		action := normalAction
+		if action == "status" {
 			if m.statusPending {
 				return m, nil
 			}
 			return m, m.armStatusChord()
 		}
-		if key == "f" {
+		if action == "filter" {
 			return m, m.armFilterChord()
 		}
-		if key == "m" {
+		if action == "metadata" {
 			return m, m.openMetadata()
 		}
-		if key == "q" {
+		if action == "quit" {
 			m.quitting = true
 			m.invalidateWatch()
 			return m, tea.Quit
 		}
-		if key == "/" {
+		if action == "search" {
 			m.searching = true
 			m.searchInput = ""
 			m.searchOriginScroll, m.searchOriginDetails = m.scroll, m.detailsScroll
@@ -499,16 +501,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.feedback = ""
 			return m, nil
 		}
-		if key == "g" && m.pendingG {
+		// The first key of the normal-mode first-issue chord arms the second.
+		if len(normalFirstChord) == 2 && key == normalFirstChord[:1] && m.pendingG {
 			m.pendingG = false
 			m.selectRow(0)
 			return m, nil
 		}
-		m.pendingG = key == "g"
-		switch key {
-		case "D":
+		m.pendingG = len(normalFirstChord) == 2 && key == normalFirstChord[:1]
+		switch action {
+		case "delete":
 			return m, m.openDelete()
-		case "n":
+		case "create":
 			m.creationOpen = true
 			m.creation = newCreationForm()
 			m.creationPending = false
@@ -518,18 +521,18 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.creationError = ""
 			m.pendingG = false
 			return m, nil
-		case "l":
+		case "labels":
 			m.openLabels()
 			return m, nil
-		case "e":
+		case "edit":
 			return m.openEditor()
-		case "d":
+		case "details-down":
 			m.scrollDetails(1)
-		case "u":
+		case "details-up":
 			m.scrollDetails(-1)
-		case "j":
+		case "next":
 			m.selectRow(m.selected + 1)
-		case "z":
+		case "branch":
 			id := m.hoveredID
 			row := -1
 			for i := range m.rows {
@@ -551,21 +554,21 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				m.toggleCollapse()
 				m.feedback = ""
 			}
-		case "k":
+		case "previous":
 			m.selectRow(m.selected - 1)
-		case "G":
+		case "last":
 			m.selectRow(len(m.rows) - 1)
-		case "w":
+		case "focus":
 			m.toggleFocus()
-		case "W":
+		case "watch":
 			return m, m.toggleWatch()
-		case "@":
+		case "parent":
 			m.jumpToParent()
-		case "]":
+		case "next-match":
 			m.nextMatch(1)
-		case "[":
+		case "previous-match":
 			m.nextMatch(-1)
-		case "r":
+		case "reload":
 			if !m.watchPaused {
 				m.invalidateWatch()
 				m.feedback = ""

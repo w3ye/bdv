@@ -9,15 +9,10 @@ import (
 )
 
 func statusChordChoice(key string) (string, bool) {
-	switch key {
-	case "c":
-		return "closed", true
-	case "o":
-		return "open", true
-	case "i":
-		return "in_progress", true
-	case "b":
-		return "blocked", true
+	status := BindingAction(ModeStatus, key)
+	switch status {
+	case "closed", "open", "in_progress", "blocked":
+		return status, true
 	default:
 		return "", false
 	}

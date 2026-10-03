@@ -23,8 +23,13 @@ const (
 	createFieldCount
 )
 
-var creationHints = [createFieldCount]string{"I ID", "T Title", "D Description", "P Priority", "S Status", "L Labels", "A Parent", "E Dependencies"}
-var creationKeys = [createFieldCount]string{"i", "t", "d", "p", "s", "l", "a", "e"}
+var creationHints = func() [createFieldCount]string {
+	var hints [createFieldCount]string
+	for i, binding := range Bindings(ModeCreation)[:createFieldCount] {
+		hints[i] = strings.ToUpper(binding.Key) + " " + binding.Label
+	}
+	return hints
+}()
 
 type creationForm struct {
 	values  [createFieldCount]string
@@ -39,8 +44,8 @@ func newCreationForm() creationForm { return creationForm{focused: -1} }
 func (f *creationForm) update(key tea.KeyMsg) bool {
 	name := key.String()
 	if f.focused < 0 {
-		for i, letter := range creationKeys {
-			if strings.EqualFold(name, letter) {
+		for i, binding := range Bindings(ModeCreation)[:createFieldCount] {
+			if strings.EqualFold(name, binding.Key) {
 				f.focused = i
 				f.cursor = utf8.RuneCountInString(f.values[i])
 				return false
@@ -260,12 +265,12 @@ func (m model) renderCreation() string {
 	}
 	lines := renderPanel(g, heading, rows[start:])
 	if height > g.height {
-		footer := "I/T/D/P/S/L/A/E jump · Enter create · Esc cancel"
+		footer := creationBindingFooter
 		switch {
 		case m.creationPending:
 			footer = "Creating issue… · wait for bd to finish · Ctrl+C quit"
 		case m.creation.focused >= 0:
-			footer = "EDIT " + creationHints[m.creation.focused] + " · Enter/Esc leave · Ctrl+O newline in Description"
+			footer = "EDIT " + creationHints[m.creation.focused] + creationFieldBindingFooter
 		case m.creationError != "":
 			footer = printable(m.creationError)
 			if m.creationWriteFailed {

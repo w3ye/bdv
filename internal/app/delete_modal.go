@@ -251,7 +251,7 @@ func (m model) renderDelete(background string) string {
 		}
 	}
 	if m.footerHeight() > 0 {
-		footer := "DELETE · exact ID Enter · Esc/n cancel · ↑/↓ impact · ORPHAN or LINKS for related issues"
+		footer := deleteBindingFooter + " · type exact ID, then ORPHAN or LINKS when prompted"
 		if m.deletePending {
 			footer = "DELETE · checking or deleting… · Ctrl+C quit"
 		} else if m.deleteSaved {
