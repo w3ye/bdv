@@ -5,6 +5,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"bdv/internal/beads"
 	"github.com/charmbracelet/bubbles/spinner"
@@ -49,23 +52,29 @@ type loadedMsg struct {
 }
 
 type model struct {
-	initialized     *bool
-	ctx             context.Context
-	loader          Loader
-	spinner         spinner.Model
-	issues          []beads.Issue
-	rows            []treeRow
-	selected        int
-	scroll          int
-	detailsScroll   int
-	reloadSelection string
-	feedback        string
-	pendingG        bool
-	err             error
-	loading         bool
-	quitting        bool
-	width           int
-	height          int
+	initialized         *bool
+	ctx                 context.Context
+	loader              Loader
+	spinner             spinner.Model
+	issues              []beads.Issue
+	rows                []treeRow
+	selected            int
+	scroll              int
+	detailsScroll       int
+	reloadSelection     string
+	feedback            string
+	searching           bool
+	searchInput         string
+	searchQuery         string
+	searchOrigin        int
+	searchOriginScroll  int
+	searchOriginDetails int
+	pendingG            bool
+	err                 error
+	loading             bool
+	quitting            bool
+	width               int
+	height              int
 }
 
 func newModel(ctx context.Context, loader Loader) model {
@@ -96,9 +105,25 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		key := msg.String()
-		if key == "q" || key == "ctrl+c" {
+		if key == "ctrl+c" {
 			m.quitting = true
 			return m, tea.Quit
+		}
+		if m.searching {
+			m.updateSearch(msg)
+			return m, nil
+		}
+		if key == "q" {
+			m.quitting = true
+			return m, tea.Quit
+		}
+		if key == "/" {
+			m.searching = true
+			m.searchInput = ""
+			m.searchOrigin, m.searchOriginScroll, m.searchOriginDetails = m.selected, m.scroll, m.detailsScroll
+			m.pendingG = false
+			m.feedback = ""
+			return m, nil
 		}
 		if key == "g" && m.pendingG {
 			m.pendingG = false
@@ -115,6 +140,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.selectRow(len(m.rows) - 1)
 		case "@":
 			m.jumpToParent()
+		case "n":
+			m.nextMatch(1)
+		case "N":
+			m.nextMatch(-1)
 		case "r":
 			if !m.loading {
 				m.reloadSelection = m.selectedID()
@@ -125,6 +154,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 	case tea.MouseMsg:
+		if m.searching {
+			return m, nil
+		}
 		if msg.Action == tea.MouseActionMotion && !m.loading && m.err == nil {
 			x, y, width, height := m.issueViewport()
 			if msg.X >= x && msg.X < x+width && msg.Y >= y && msg.Y < y+height {
@@ -148,6 +180,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 		}
 		m.reloadSelection = ""
+		if m.searching {
+			m.searchOrigin = m.selected
+			m.searchOriginScroll, m.searchOriginDetails = m.scroll, m.detailsScroll
+			m.previewSearch()
+		}
 		m.ensureSelectedVisible()
 	case spinner.TickMsg:
 		if m.loading {
@@ -157,6 +194,177 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// searchSpan checks literal ID/title matches and returns highlight byte offsets.
+// EqualFold provides Unicode-aware case folding without regex interpretation.
+func searchSpan(text, query string, sensitive bool) (int, int, bool) {
+	if query == "" {
+		return 0, 0, false
+	}
+	if sensitive {
+		at := strings.Index(text, query)
+		return at, at + len(query), at >= 0
+	}
+	count := utf8.RuneCountInString(query)
+	for start := range text {
+		end := start
+		complete := true
+		for range count {
+			if end >= len(text) {
+				complete = false
+				break
+			}
+			_, size := utf8.DecodeRuneInString(text[end:])
+			end += size
+		}
+		if complete && strings.EqualFold(text[start:end], query) {
+			return start, end, true
+		}
+	}
+	return 0, 0, false
+}
+
+func (m model) activeSearch() string {
+	if m.searching {
+		return m.searchInput
+	}
+	return m.searchQuery
+}
+
+func (m model) matchesSearch(row int, query string, sensitive bool) bool {
+	issue := &m.rows[row].Issue
+	if _, _, ok := searchSpan(issue.ID, query, sensitive); ok {
+		return true
+	}
+	_, _, ok := searchSpan(issue.Title, query, sensitive)
+	return ok
+}
+
+func (m model) searchMatchCount(query string) int {
+	if query == "" {
+		return 0
+	}
+	sensitive := strings.IndexFunc(query, unicode.IsUpper) >= 0
+	count := 0
+	for i := range m.rows {
+		if m.matchesSearch(i, query, sensitive) {
+			count++
+		}
+	}
+	return count
+}
+
+func (m model) searchMatches(query string) []int {
+	if query == "" {
+		return nil
+	}
+	sensitive := strings.IndexFunc(query, unicode.IsUpper) >= 0
+	var matches []int
+	for i := range m.rows {
+		if m.matchesSearch(i, query, sensitive) {
+			matches = append(matches, i)
+		}
+	}
+	return matches
+}
+
+func (m *model) previewSearch() {
+	if m.searchInput == "" {
+		m.selectRow(m.searchOrigin)
+		return
+	}
+	sensitive := strings.IndexFunc(m.searchInput, unicode.IsUpper) >= 0
+	first, next := -1, -1
+	for i := range m.rows {
+		if m.matchesSearch(i, m.searchInput, sensitive) {
+			if first < 0 {
+				first = i
+			}
+			if i >= m.searchOrigin && next < 0 {
+				next = i
+			}
+		}
+	}
+	if first < 0 {
+		m.feedback = "No matches for /" + printable(m.searchInput)
+		return
+	}
+	if next < 0 {
+		next = first
+	}
+	m.selectRow(next)
+}
+
+func (m *model) updateSearch(msg tea.KeyMsg) {
+	switch msg.String() {
+	case "esc":
+		m.searching, m.searchInput = false, ""
+		m.selectRow(m.searchOrigin)
+		m.scroll = m.searchOriginScroll
+		m.detailsScroll = m.searchOriginDetails
+		m.ensureSelectedVisible()
+	case "enter":
+		m.searchQuery = m.searchInput
+		m.searching, m.searchInput = false, ""
+		if m.searchQuery == "" {
+			m.selectRow(m.searchOrigin)
+		} else if m.searchMatchCount(m.searchQuery) == 0 {
+			m.feedback = "No matches for /" + printable(m.searchQuery)
+		} else {
+			m.feedback = ""
+		}
+	case "backspace", "ctrl+h":
+		if m.searchInput != "" {
+			_, size := utf8.DecodeLastRuneInString(m.searchInput)
+			m.searchInput = m.searchInput[:len(m.searchInput)-size]
+			m.previewSearch()
+		}
+	default:
+		if msg.Type == tea.KeyRunes && len(msg.Runes) != 0 {
+			m.searchInput += string(msg.Runes)
+			m.previewSearch()
+		}
+	}
+}
+
+func (m *model) nextMatch(direction int) {
+	if m.searchQuery == "" {
+		m.feedback = "No confirmed search query. Press / to search."
+		return
+	}
+	sensitive := strings.IndexFunc(m.searchQuery, unicode.IsUpper) >= 0
+	first, last, next := -1, -1, -1
+	for i := range m.rows {
+		if !m.matchesSearch(i, m.searchQuery, sensitive) {
+			continue
+		}
+		if first < 0 {
+			first = i
+		}
+		last = i
+		if direction > 0 && i > m.selected && next < 0 {
+			next = i
+		}
+		if direction < 0 && i < m.selected {
+			next = i
+		}
+	}
+	if first < 0 {
+		m.feedback = "No matches for /" + printable(m.searchQuery)
+		return
+	}
+	if next >= 0 {
+		m.selectRow(next)
+		return
+	}
+	if direction > 0 {
+		m.selectRow(first)
+		m.feedback = "Search wrapped to top."
+	} else {
+		m.selectRow(last)
+		m.feedback = "Search wrapped to bottom."
+	}
 }
 
 // selectRow changes the Details issue only when the selected issue changes.

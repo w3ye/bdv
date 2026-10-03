@@ -12,10 +12,15 @@ show have different relationship schemas; do not decode them as one wire type.
 - User permits organizational labels `bdv` and `mvp`. Their presence must not
   become an implicit filter that hides other project issues.
 - Including closed issues is required by task `bdv-yse.1.3`.
-- Remaining epic defaults are **provisional**, not confirmed requirements:
-  literal smart-case search over ID/title; `@` exits focus
-  when the parent is outside scope; `d`/`u` scroll half a viewport; two-second
-  watch freshness; initial editable fields title/description.
+- Search is implemented as literal smart-case matching on ID and title within
+  the active issue scope: any uppercase letter makes the query case-sensitive.
+  `/` opens an incremental preview without filtering the hierarchy; Enter
+  confirms it, Esc restores the prior selection without changing the last
+  confirmed query, and `n`/`N` navigate matches with wrap feedback.
+- Other epic defaults remain **provisional**, not confirmed requirements:
+  `@` exits focus when the parent is outside scope; `d`/`u` scroll half a
+  viewport; two-second watch freshness; initial editable fields
+  title/description.
 - Started time must come from `started_at`, never status, `updated_at`, edge
   creation time, or issue ID. Absence means **Not available**.
 - Initial inspection performed no live mutations, tests, commits, pushes, or

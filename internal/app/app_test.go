@@ -506,3 +506,197 @@ func TestProgramKeyboardInteraction(t *testing.T) {
 		t.Fatal("interactive program did not process keys and quit")
 	}
 }
+
+func searchKey(m model, key tea.KeyMsg) model {
+	updated, _ := m.Update(key)
+	return updated.(model)
+}
+
+func TestSearchPromptPreviewCommitAndCancel(t *testing.T) {
+	issues := []beads.Issue{
+		{ID: "a", Title: "Parent"},
+		{ID: "b", Parent: "a", Title: "Alpha"},
+		{ID: "c", Title: "Other"},
+		{ID: "d", Title: "alpha again"},
+	}
+	m := navigationModel(issues)
+	m = navigate(m, "j")
+	m.detailsScroll = 3
+	m = navigate(m, "/")
+	for _, key := range "other" {
+		m = navigate(m, string(key))
+	}
+	if !m.searching || m.selectedID() != "c" || len(m.rows) != 4 || !strings.Contains(m.View(), "/other · 1 matches") {
+		t.Fatalf("incremental preview filtered rows or failed to select match: %s", m.View())
+	}
+	m = searchKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.searching || m.selectedID() != "b" || m.detailsScroll != 3 || m.searchQuery != "" {
+		t.Fatalf("escape did not restore previous selection/details: %+v", m)
+	}
+	m = navigate(m, "/")
+	for _, key := range "alpha" {
+		m = navigate(m, string(key))
+	}
+	if m.selectedID() != "b" || !strings.Contains(m.View(), "/alpha · 2 matches") {
+		t.Fatalf("prompt did not expose match count: %s", m.View())
+	}
+	m = searchKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = navigate(m, "n")
+	if m.selectedID() != "d" {
+		t.Fatalf("next match = %s", m.selectedID())
+	}
+	m = navigate(m, "n")
+	if m.selectedID() != "b" || !strings.Contains(m.View(), "Search wrapped to top") {
+		t.Fatalf("next match did not wrap: %s", m.View())
+	}
+	m = navigate(m, "N")
+	if m.selectedID() != "d" || !strings.Contains(m.View(), "Search wrapped to bottom") {
+		t.Fatalf("previous match did not wrap: %s", m.View())
+	}
+	m = navigate(m, "/")
+	m = navigate(m, "x")
+	m = searchKey(m, tea.KeyMsg{Type: tea.KeyEsc})
+	if m.searchQuery != "alpha" || m.selectedID() != "d" {
+		t.Fatalf("cancel discarded confirmed query or origin: %+v", m)
+	}
+	m = navigate(m, "n")
+	if m.selectedID() != "b" {
+		t.Fatalf("cancel broke confirmed match navigation: %s", m.selectedID())
+	}
+}
+
+func TestSearchSmartCaseLiteralScopedAndBoundaries(t *testing.T) {
+	m := navigationModel([]beads.Issue{
+		{ID: "id-1", Title: "J/K [a]*"},
+		{ID: "id-2", Title: "j/k [A]*"},
+		{ID: "id-3", Title: "irrelevant"},
+	})
+	if matches := m.searchMatches("[a]*"); len(matches) != 2 {
+		t.Fatalf("literal case-insensitive search matched rows %v", matches)
+	}
+	if matches := m.searchMatches("[A]*"); len(matches) != 1 || matches[0] != 1 {
+		t.Fatalf("uppercase did not make query case sensitive: %v", matches)
+	}
+	if matches := m.searchMatches("ID-2"); len(matches) != 0 {
+		t.Fatalf("uppercase ID query should respect case: %v", matches)
+	}
+	if matches := m.searchMatches("id-2"); len(matches) != 1 || matches[0] != 1 {
+		t.Fatalf("ID query did not match the issue ID: %v", matches)
+	}
+	if start, end, ok := searchSpan("Straße", "STRAẞE", false); !ok || start != 0 || end != len("Straße") {
+		t.Fatalf("Unicode literal case folding failed: span=%d:%d found=%t", start, end, ok)
+	}
+	m.rows = m.rows[:1] // focus will replace rows with its own subtree
+	if matches := m.searchMatches("[A]*"); len(matches) != 0 {
+		t.Fatalf("search escaped active scope: %v", matches)
+	}
+	m = navigate(m, "n")
+	if !strings.Contains(m.View(), "No confirmed search query") {
+		t.Fatalf("empty query feedback missing: %s", m.View())
+	}
+	m = navigate(m, "/")
+	m = navigate(m, "[")
+	m = navigate(m, "Z")
+	if m.selectedID() != "id-1" || !strings.Contains(m.View(), "No matches") {
+		t.Fatalf("no-match preview changed selection or hid feedback: %s", m.View())
+	}
+	m = searchKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = navigate(m, "N")
+	if m.selectedID() != "id-1" || !strings.Contains(m.View(), "No matches for /[Z") {
+		t.Fatalf("no-match navigation changed selection: %s", m.View())
+	}
+	m = navigate(m, "/")
+	m = searchKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	if m.searchQuery != "" || m.searching {
+		t.Fatalf("empty Enter did not clear query: %+v", m)
+	}
+	m = navigate(m, "/")
+	m = navigate(m, "id")
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 22, Height: 5})
+	m = updated.(model)
+	if !m.searching || m.searchInput != "id" || !strings.Contains(m.View(), "/id") {
+		t.Fatalf("resize lost search prompt: %s", m.View())
+	}
+	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{{ID: "new", Title: "id updated"}}})
+	m = updated.(model)
+	if m.selectedID() != "new" || len(m.searchMatches("id")) != 1 {
+		t.Fatalf("load failed to recompute search for new rows: %+v", m)
+	}
+}
+
+func TestSearchPromptSuppressesCommandsAndHighlights(t *testing.T) {
+	previous := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(previous)
+	m := navigationModel([]beads.Issue{{ID: "root", Title: "first"}, {ID: "child", Parent: "root", Title: "jkfmqr"}})
+	m = navigate(m, "/")
+	for _, key := range "jkfmqr" {
+		m = navigate(m, string(key))
+	}
+	if m.quitting || !m.searching || m.searchInput != "jkfmqr" || m.selectedID() != "child" {
+		t.Fatalf("prompt dispatched a normal command: %+v", m)
+	}
+	x, y, _, height := m.issueViewport()
+	if height > 0 {
+		updated, _ := m.Update(tea.MouseMsg{X: x, Y: y, Action: tea.MouseActionMotion})
+		m = updated.(model)
+		if m.selectedID() != "child" {
+			t.Fatal("hover changed selection while editing search")
+		}
+	}
+	if !strings.Contains(m.View(), "38;2;250;204;21m") || !strings.Contains(ansi.Strip(m.View()), "root") {
+		t.Fatalf("matching span not highlighted or hierarchy hidden: %s", m.View())
+	}
+	m = searchKey(m, tea.KeyMsg{Type: tea.KeyBackspace})
+	if m.searchInput != "jkfmq" {
+		t.Fatalf("backspace did not remove final rune: %q", m.searchInput)
+	}
+	updated, quit := m.Update(tea.KeyMsg{Type: tea.KeyCtrlC})
+	if quit == nil || !updated.(model).quitting {
+		t.Fatal("Ctrl+C did not quit from search prompt")
+	}
+}
+
+func TestProgramSearchInteraction(t *testing.T) {
+	input, writer := io.Pipe()
+	defer input.Close()
+	defer writer.Close()
+	ready := make(chan struct{})
+	done := make(chan tea.Model, 1)
+	keys := make(chan string, 1)
+	program := tea.NewProgram(navigationProgram{
+		model: newModel(context.Background(), loaderFunc(func(context.Context) ([]beads.Issue, error) {
+			return []beads.Issue{{ID: "root", Title: "first"}, {ID: "child", Parent: "root", Title: "jkfm match"}}, nil
+		})),
+		loaded: ready,
+		keys:   keys,
+	}, tea.WithInput(input), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignalHandler())
+	go func() {
+		result, _ := program.Run()
+		done <- result
+	}()
+	select {
+	case <-ready:
+	case <-time.After(2 * time.Second):
+		t.Fatal("interactive program did not load")
+	}
+	for _, key := range []byte("/jkfm\rn\x1bq") {
+		if _, err := writer.Write([]byte{key}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case <-keys:
+		case <-time.After(2 * time.Second):
+			t.Fatalf("program did not process %q", key)
+		}
+	}
+	select {
+	case result := <-done:
+		m := result.(navigationProgram).model
+		if m.selectedID() != "child" || m.searchQuery != "jkfm" || m.searching {
+			t.Fatalf("real Bubble Tea input did not confirm and navigate search: %+v", m)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("interactive search program did not quit")
+	}
+}

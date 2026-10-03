@@ -97,8 +97,18 @@ func (m model) renderPanels() string {
 		lines = issueLines
 	}
 	if max(1, m.height) >= 3 {
-		footer := "NORMAL · j/k move · gg/G first/last · @ parent · r reload · q quit"
-		if m.feedback != "" {
+		footer := "NORMAL · / search · n/N matches · j/k move · gg/G first/last · @ parent · r reload · q quit"
+		if m.searching {
+			footer = "/" + printable(m.searchInput)
+			if m.searchInput != "" {
+				count := m.searchMatchCount(m.searchInput)
+				if count == 0 {
+					footer += " · No matches"
+				} else {
+					footer += fmt.Sprintf(" · %d matches", count)
+				}
+			}
+		} else if m.feedback != "" {
 			footer = m.feedback
 		}
 		lines = append(lines, fit(footer, max(1, m.width)))
@@ -201,6 +211,18 @@ func branch(row treeRow) string {
 	return b.String()
 }
 
+// highlightedField preserves the matched substring while styling only the
+// literal span (rather than the whole row or a regex interpretation).
+func highlightedField(text, query string, sensitive bool, color lipgloss.Color) string {
+	start, end, ok := searchSpan(text, query, sensitive)
+	if !ok {
+		return lipgloss.NewStyle().Foreground(color).Render(printable(text))
+	}
+	return lipgloss.NewStyle().Foreground(color).Render(printable(text[:start])) +
+		lipgloss.NewStyle().Foreground(lipgloss.Color("#FACC15")).Bold(true).Render(printable(text[start:end])) +
+		lipgloss.NewStyle().Foreground(color).Render(printable(text[end:]))
+}
+
 func (m model) issueLines(height, width int) []string {
 	lines := make([]string, 0, height)
 	switch {
@@ -212,6 +234,8 @@ func (m model) issueLines(height, width int) []string {
 	case len(m.rows) == 0:
 		return []string{"No issues in this project.", "Create one with bd create, then press r to reload."}
 	}
+	query := m.activeSearch()
+	sensitive := strings.IndexFunc(query, unicode.IsUpper) >= 0
 	start := m.visibleIssueStart()
 	for i := start; i < len(m.rows) && len(lines) < height; i++ {
 		row := m.rows[i]
@@ -223,14 +247,15 @@ func (m model) issueLines(height, width int) []string {
 		if i == m.selected {
 			prefix = "▸ "
 		}
-		prefix += branch(row) + statusIcon(row.Issue.Status) + " " + priority(row.Issue) + " " + id + " "
-		titleWidth := max(0, width-lipgloss.Width(prefix))
+		prefix += branch(row) + statusIcon(row.Issue.Status) + " " + priority(row.Issue) + " "
+		titleWidth := max(0, width-lipgloss.Width(prefix)-lipgloss.Width(id)-1)
 		title := ansi.Truncate(printable(row.Issue.Title), titleWidth, "…")
 		color, ok := typeColors[row.Issue.IssueType]
 		if !ok {
 			color = typeColors["task"]
 		}
-		text := prefix + lipgloss.NewStyle().Foreground(color).Render(title)
+		text := prefix + highlightedField(id, query, sensitive, lipgloss.Color("#E2E8F0")) + " " +
+			highlightedField(title, query, sensitive, color)
 		text = fit(text, width)
 		if i == m.selected {
 			text = lipgloss.NewStyle().Background(lipgloss.Color("#334155")).Bold(true).Render(text)
