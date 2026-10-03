@@ -109,3 +109,45 @@ func buildTree(issues []beads.Issue) []treeRow {
 	}
 	return rows
 }
+
+// projectTree retains the original preorder and guides while omitting only
+// descendants of collapsed branches. A leaf cannot hide anything, even if
+// its ID remains in the collapsed set after a reparenting.
+func projectTree(full []treeRow, collapsed map[string]bool) []treeRow {
+	if len(collapsed) == 0 {
+		return full
+	}
+	visible := make([]treeRow, 0, len(full))
+	for i := 0; i < len(full); {
+		visible = append(visible, full[i])
+		if collapsed[full[i].Issue.ID] && i+1 < len(full) && full[i+1].Depth > full[i].Depth {
+			depth := full[i].Depth
+			i++
+			for i < len(full) && full[i].Depth > depth {
+				i++
+			}
+		} else {
+			i++
+		}
+	}
+	return visible
+}
+
+// visibleTreeIndex returns the row for id, or its nearest visible ancestor
+// when a collapsed branch hides it. Missing/out-of-scope IDs return -1.
+func visibleTreeIndex(full, visible []treeRow, id string) int {
+	if id == "" {
+		return -1
+	}
+	visibleAt, ancestor := 0, -1
+	for i := range full {
+		if visibleAt < len(visible) && full[i].Issue.ID == visible[visibleAt].Issue.ID {
+			ancestor = visibleAt
+			visibleAt++
+		}
+		if full[i].Issue.ID == id {
+			return ancestor
+		}
+	}
+	return -1
+}

@@ -102,6 +102,9 @@ type model struct {
 	spinner             spinner.Model
 	issues              []beads.Issue
 	rows                []treeRow
+	fullRows            []treeRow
+	scopeRows           []treeRow
+	collapsed           map[string]map[string]bool
 	hasLoaded           bool
 	loadPending         bool
 	loadCancel          context.CancelFunc
@@ -124,6 +127,7 @@ type model struct {
 	editPath            string
 	focusRootID         string
 	focusReturnScroll   int
+	focusReturnTopID    string
 	selected            int
 	scroll              int
 	detailsScroll       int
@@ -265,8 +269,8 @@ func (m *model) reloadCreated() tea.Cmd {
 }
 
 func (m model) rowContains(id string) bool {
-	for i := range m.rows {
-		if m.rows[i].Issue.ID == id {
+	for i := range m.scopeRows {
+		if m.scopeRows[i].Issue.ID == id {
 			return true
 		}
 	}
@@ -675,6 +679,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					if m.focusRootID != "" && !m.rowContains(id) {
 						m.exitFocus(id)
 					}
+					m.revealIssue(id)
 					for row := range m.rows {
 						if m.rows[row].Issue.ID == id {
 							m.selected = row
@@ -702,15 +707,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					if m.issues[i].ID == id {
 						if m.focusRootID != "" && !m.rowContains(id) {
 							m.exitFocus(id)
-						} else {
-							for row := range m.rows {
-								if m.rows[row].Issue.ID == id {
-									m.selected = row
-									m.detailsScroll = 0
-									m.ensureSelectedVisible()
-									break
-								}
-							}
+						}
+						m.revealIssue(id)
+						if row := visibleTreeIndex(m.scopeRows, m.rows, id); row >= 0 {
+							m.selected = row
+							m.detailsScroll = 0
+							m.ensureSelectedVisible()
 						}
 						m.closeMetadata()
 						m.creationOpen = false
@@ -727,20 +729,14 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				}
 			}
 			if m.deleteOpen && m.deleteSaved {
-				if m.focusRootID != "" && m.focusRootID == m.deleteID {
-					m.focusRootID = ""
-					m.focusReturnScroll = 0
-					m.rows = buildTree(m.issues)
-					m.invalidateWatch()
-				}
+				// reconcileIssues already restored the full scope if the
+				// focused root disappeared from the refreshed source.
 				for _, id := range []string{m.deleteNextID, m.deletePreviousID} {
-					for row := range m.rows {
-						if m.rows[row].Issue.ID == id {
-							m.selected = row
-							m.detailsScroll = 0
-							m.ensureSelectedVisible()
-							goto deletedReconciled
-						}
+					if row := visibleTreeIndex(m.scopeRows, m.rows, id); row >= 0 {
+						m.selected = row
+						m.detailsScroll = 0
+						m.ensureSelectedVisible()
+						goto deletedReconciled
 					}
 				}
 				m.selected, m.detailsScroll = 0, 0
@@ -854,40 +850,127 @@ func (m *model) finishEdit(err error) {
 }
 
 // reconcileIssues rebuilds the current scope from a fresh successful issue
-// set, preserving selection and scroll by issue ID rather than row index.
+// set, preserving selection and viewport by issue ID rather than row index.
 func (m *model) reconcileIssues(issues []beads.Issue) {
 	selectedID, detailsScroll := m.selectedID(), m.detailsScroll
+	topID := ""
+	if start := m.visibleIssueStart(); start < len(m.rows) {
+		topID = m.rows[start].Issue.ID
+	}
 	m.issues = issues
 	m.rebuildRows()
+	index := visibleTreeIndex(m.scopeRows, m.rows, selectedID)
 	m.selected, m.detailsScroll = 0, 0
-	for i := range m.rows {
-		if m.rows[i].Issue.ID == selectedID {
-			m.selected, m.detailsScroll = i, detailsScroll
-			break
+	if index >= 0 {
+		m.selected = index
+		if m.rows[index].Issue.ID == selectedID {
+			m.detailsScroll = detailsScroll
 		}
+	}
+	if top := visibleTreeIndex(m.scopeRows, m.rows, topID); top >= 0 {
+		m.scroll = top
 	}
 	m.ensureSelectedVisible()
 	m.clampDetailsScroll()
 }
 
-// rebuildRows applies the current focus scope. A deleted focus root restores
-// the full tree; reconcileIssues also handles reselection and scroll clamping.
+// rebuildRows retains the complete parent tree, then projects only the active
+// scope. A deleted focus root restores the full tree.
 func (m *model) rebuildRows() {
-	full := buildTree(m.issues)
-	if m.focusRootID == "" {
-		m.rows = full
-		return
-	}
-	for i := range full {
-		if full[i].Issue.ID == m.focusRootID {
-			m.rows = focusedRows(full, i)
-			return
+	m.fullRows = buildTree(m.issues)
+	if m.collapsed != nil {
+		surviving := make(map[string]bool, len(m.fullRows))
+		for _, row := range m.fullRows {
+			surviving[row.Issue.ID] = true
+		}
+		for scope, ids := range m.collapsed {
+			if scope != "" && !surviving[scope] {
+				delete(m.collapsed, scope)
+				continue
+			}
+			for id := range ids {
+				if !surviving[id] {
+					delete(ids, id)
+				}
+			}
 		}
 	}
-	m.focusRootID = ""
-	m.focusReturnScroll = 0
-	m.rows = full
-	m.feedback = "Focused issue is no longer in the issue list; showing all issues."
+	m.scopeRows = m.fullRows
+	if m.focusRootID != "" {
+		found := false
+		for i := range m.fullRows {
+			if m.fullRows[i].Issue.ID == m.focusRootID {
+				m.scopeRows = focusedRows(m.fullRows, i)
+				found = true
+				break
+			}
+		}
+		if !found {
+			m.focusRootID = ""
+			m.focusReturnScroll = 0
+			m.focusReturnTopID = ""
+			m.feedback = "Focused issue is no longer in the issue list; showing all issues."
+		}
+	}
+	m.rows = projectTree(m.scopeRows, m.collapsed[m.focusRootID])
+}
+
+// canCollapse reports actual children in the complete active scope; stale
+// collapsed IDs on leaves do not make leaves collapsible.
+func (m *model) canCollapse(id string) bool {
+	for i := range m.scopeRows {
+		if m.scopeRows[i].Issue.ID == id {
+			return i+1 < len(m.scopeRows) && m.scopeRows[i+1].Depth > m.scopeRows[i].Depth
+		}
+	}
+	return false
+}
+
+func (m *model) isCollapsed(id string) bool {
+	return m.canCollapse(id) && m.collapsed[m.focusRootID][id]
+}
+
+// toggleCollapse projects the selected branch without removing source issues.
+// The selected branch stays visible; descendants are recovered on expansion.
+func (m *model) toggleCollapse() {
+	id := m.selectedID()
+	if !m.canCollapse(id) {
+		return
+	}
+	if m.collapsed == nil {
+		m.collapsed = make(map[string]map[string]bool)
+	}
+	if m.collapsed[m.focusRootID] == nil {
+		m.collapsed[m.focusRootID] = make(map[string]bool)
+	}
+	if m.collapsed[m.focusRootID][id] {
+		delete(m.collapsed[m.focusRootID], id)
+	} else {
+		m.collapsed[m.focusRootID][id] = true
+	}
+	m.rows = projectTree(m.scopeRows, m.collapsed[m.focusRootID])
+	m.ensureSelectedVisible()
+}
+
+// revealIssue expands only the ancestors needed to select an issue after a
+// creation or edit, leaving unrelated collapsed branches untouched.
+func (m *model) revealIssue(id string) {
+	if visibleTreeIndex(m.scopeRows, m.rows, id) < 0 {
+		return
+	}
+	for i := range m.scopeRows {
+		if m.scopeRows[i].Issue.ID != id {
+			continue
+		}
+		for depth, j := m.scopeRows[i].Depth-1, i-1; j >= 0 && depth >= 0; j-- {
+			if m.scopeRows[j].Depth == depth {
+				delete(m.collapsed[m.focusRootID], m.scopeRows[j].Issue.ID)
+				depth--
+			}
+		}
+		m.rows = projectTree(m.scopeRows, m.collapsed[m.focusRootID])
+		return
+	}
 }
 
 // focusedRows takes the contiguous preorder subtree and rebases its guides
@@ -928,6 +1011,9 @@ func (m *model) toggleFocus() {
 	m.invalidateWatch()
 	m.focusRootID = m.selectedID()
 	m.focusReturnScroll = m.scroll
+	if top := m.visibleIssueStart(); top < len(m.rows) {
+		m.focusReturnTopID = m.rows[top].Issue.ID
+	}
 	m.rebuildRows()
 	m.selected, m.scroll = 0, 0
 	m.feedback = ""
@@ -940,24 +1026,25 @@ func (m *model) exitFocus(selectedID string) {
 	previousID, rootID := m.selectedID(), m.focusRootID
 	m.invalidateWatch()
 	m.focusRootID = ""
-	m.rows = buildTree(m.issues)
-	index, found := 0, false
-	for i := range m.rows {
-		if m.rows[i].Issue.ID == selectedID {
-			index, found = i, true
-			break
-		}
+	m.rebuildRows()
+	index := visibleTreeIndex(m.scopeRows, m.rows, selectedID)
+	if index < 0 {
+		index = 0
 	}
-	if !found || previousID != selectedID {
+	if previousID != selectedID || len(m.rows) == 0 || m.rows[index].Issue.ID != selectedID {
 		m.detailsScroll = 0
 	}
 	m.selected = index
 	if selectedID == rootID {
 		m.scroll = m.focusReturnScroll
+		if top := visibleTreeIndex(m.scopeRows, m.rows, m.focusReturnTopID); top >= 0 {
+			m.scroll = top
+		}
 	} else {
 		m.scroll = max(0, index-offset)
 	}
 	m.focusReturnScroll = 0
+	m.focusReturnTopID = ""
 	m.feedback = ""
 	m.ensureSelectedVisible()
 	m.clampDetailsScroll()
