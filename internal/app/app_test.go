@@ -32,7 +32,7 @@ func TestLoadStates(t *testing.T) {
 		err    error
 		want   []string
 	}{
-		{name: "loaded", issues: []beads.Issue{{ID: "bdv-1", Title: "First"}, {ID: "bdv-2", Title: "Second"}}, want: []string{"Issues", "Details", "bdv-1", "First", "bdv-2"}},
+		{name: "loaded", issues: []beads.Issue{{ID: "bdv-1", Title: "First", Status: "open", IssueType: "task"}, {ID: "bdv-2", Title: "Second", Status: "open", IssueType: "task"}}, want: []string{"Issues", "Details", "bdv-1", "First", "bdv-2"}},
 		{name: "empty", want: []string{"No issues"}},
 		{name: "missing CLI", err: errors.New("bd executable not found"), want: []string{"Could not load issues:", "bd executable not", "Install", "PATH", "Press r to retry."}},
 		{name: "missing project", err: errors.New("no beads project found"), want: []string{"Could not load issues:", "no beads project", "bd init", "Press r to retry."}},
@@ -237,7 +237,7 @@ func TestPanelGeometryUnicodeAndScrolling(t *testing.T) {
 		{ID: "root.2", Parent: "root", Title: "Third", Status: "closed", IssueType: "task"},
 		{ID: "root.3", Parent: "root", Title: "Fourth", Status: "unrecognized", IssueType: "unrecognized"},
 	}
-	m := newModel(context.Background(), loaderFunc(nil))
+	m := legacyModel(context.Background(), loaderFunc(nil))
 	updated, _ := m.Update(loadedMsg{issues: issues})
 	m = updated.(model)
 	for _, size := range []struct{ width, height int }{{90, 12}, {52, 6}, {51, 8}, {23, 5}, {8, 3}, {2, 2}, {1, 1}} {
@@ -307,8 +307,16 @@ func TestIssueColorsAndUnknownStatus(t *testing.T) {
 	}
 }
 
+// Existing interaction fixtures exercise the unfiltered hierarchy; filter
+// behavior and startup defaults are covered separately in filter_test.go.
+func legacyModel(ctx context.Context, loader Loader) model {
+	m := newModel(ctx, loader)
+	m.filter = filterAll
+	return m
+}
+
 func navigationModel(issues []beads.Issue) model {
-	m := newModel(context.Background(), loaderFunc(nil))
+	m := legacyModel(context.Background(), loaderFunc(nil))
 	updated, _ := m.Update(loadedMsg{issues: issues})
 	return updated.(model)
 }
@@ -766,7 +774,7 @@ func TestWatchResumeRefreshesFullViewAndCanceledContextStopsPolls(t *testing.T) 
 
 	ctx, cancel := context.WithCancel(context.Background())
 	calls := 0
-	m = newModel(ctx, loaderFunc(func(context.Context) ([]beads.Issue, error) {
+	m = legacyModel(ctx, loaderFunc(func(context.Context) ([]beads.Issue, error) {
 		calls++
 		return nil, nil
 	}))
@@ -948,7 +956,7 @@ func TestProgramKeyboardInteraction(t *testing.T) {
 	done := make(chan tea.Model, 1)
 	keys := make(chan string, 1)
 	program := tea.NewProgram(navigationProgram{
-		model: newModel(context.Background(), loaderFunc(func(context.Context) ([]beads.Issue, error) {
+		model: legacyModel(context.Background(), loaderFunc(func(context.Context) ([]beads.Issue, error) {
 			return []beads.Issue{{ID: "parent", Description: strings.Repeat("Markdown **line** to scroll.\n\n", 35)}, {ID: "child", Parent: "parent"}}, nil
 		})),
 		loaded: ready,
@@ -995,7 +1003,7 @@ func TestProgramFocusKeyboard(t *testing.T) {
 	keys := make(chan string, 1)
 	states := make(chan model, 1)
 	program := tea.NewProgram(navigationProgram{
-		model: newModel(context.Background(), loaderFunc(func(context.Context) ([]beads.Issue, error) {
+		model: legacyModel(context.Background(), loaderFunc(func(context.Context) ([]beads.Issue, error) {
 			return []beads.Issue{{ID: "root"}, {ID: "child", Parent: "root"}, {ID: "outside"}}, nil
 		})),
 		loaded: ready,
@@ -1212,7 +1220,7 @@ func TestProgramSearchInteraction(t *testing.T) {
 	done := make(chan tea.Model, 1)
 	keys := make(chan string, 1)
 	program := tea.NewProgram(navigationProgram{
-		model: newModel(context.Background(), loaderFunc(func(context.Context) ([]beads.Issue, error) {
+		model: legacyModel(context.Background(), loaderFunc(func(context.Context) ([]beads.Issue, error) {
 			return []beads.Issue{{ID: "root", Title: "first"}, {ID: "child", Parent: "root", Title: "jkfm match"}}, nil
 		})),
 		loaded: ready,

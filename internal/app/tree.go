@@ -23,6 +23,12 @@ type treeRow struct {
 // A missing parent makes an issue a root; for each cycle, the smallest-ID
 // member becomes a root by dropping just its cyclic parent edge.
 func buildTree(issues []beads.Issue) []treeRow {
+	return buildTreeWithParents(issues, nil)
+}
+
+// buildTreeWithParents changes only the visible edges. The Issue values keep
+// their original Parent, so details and @ always describe the real hierarchy.
+func buildTreeWithParents(issues []beads.Issue, visibleParents map[string]string) []treeRow {
 	order := make([]int, len(issues))
 	for i := range order {
 		order[i] = i
@@ -36,8 +42,12 @@ func buildTree(issues []beads.Issue) []treeRow {
 	parents := make([]int, len(issues))
 	for i, issue := range issues {
 		parents[i] = -1
-		if issue.Parent != "" {
-			if parent, exists := byID[issue.Parent]; exists {
+		parentID := issue.Parent
+		if visibleParents != nil {
+			parentID = visibleParents[issue.ID]
+		}
+		if parentID != "" {
+			if parent, exists := byID[parentID]; exists {
 				parents[i] = parent
 			}
 		}
@@ -110,6 +120,29 @@ func buildTree(issues []beads.Issue) []treeRow {
 		}
 	}
 	return rows
+}
+
+// filterTree promotes a match past hidden ancestors to its nearest matching
+// ancestor (or a root), without changing any source issue or its raw Parent.
+func filterTree(source []treeRow, match func(beads.Issue) bool) []treeRow {
+	issues := make([]beads.Issue, 0, len(source))
+	parents := make(map[string]string)
+	ancestors := make([]string, 0)
+	for _, row := range source {
+		ancestors = ancestors[:row.Depth]
+		parent := ""
+		if len(ancestors) != 0 {
+			parent = ancestors[len(ancestors)-1]
+		}
+		if match(row.Issue) {
+			issues = append(issues, row.Issue)
+			parents[row.Issue.ID] = parent
+			ancestors = append(ancestors, row.Issue.ID)
+		} else {
+			ancestors = append(ancestors, parent)
+		}
+	}
+	return buildTreeWithParents(issues, parents)
 }
 
 // projectTree retains the original preorder and guides while omitting only

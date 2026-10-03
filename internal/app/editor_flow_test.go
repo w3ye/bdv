@@ -59,7 +59,7 @@ func (l *editorLoader) Update(_ context.Context, id string, title, body *string)
 
 func editorModel(t *testing.T, loader *editorLoader) model {
 	t.Helper()
-	m := newModel(context.Background(), loader)
+	m := legacyModel(context.Background(), loader)
 	updated, _ := m.Update(m.load()())
 	return updated.(model)
 }

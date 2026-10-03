@@ -54,7 +54,7 @@ func statusKey(key string) tea.KeyMsg {
 }
 
 func readyStatusModel(l *statusLoader) model {
-	m := newModel(context.Background(), l)
+	m := legacyModel(context.Background(), l)
 	updated, _ := m.Update(m.load()())
 	return updated.(model)
 }

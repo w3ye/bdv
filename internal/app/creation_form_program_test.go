@@ -24,7 +24,7 @@ func TestProgramCreationKeyboard(t *testing.T) {
 	states := make(chan model, 1)
 	done := make(chan tea.Model, 1)
 	program := tea.NewProgram(navigationProgram{
-		model: newModel(context.Background(), loaderFunc(func(context.Context) ([]beads.Issue, error) {
+		model: legacyModel(context.Background(), loaderFunc(func(context.Context) ([]beads.Issue, error) {
 			return []beads.Issue{{ID: "existing"}}, nil
 		})), loaded: ready, keys: keys, states: states,
 	}, tea.WithInput(input), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignalHandler())

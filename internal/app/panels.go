@@ -119,6 +119,7 @@ func (m model) renderPanels() string {
 		}
 		heading += " · FOCUS " + printable(m.focusRootID) + " · " + watch
 	}
+	heading += fmt.Sprintf(" · %s (%d)", m.filter.name(), len(m.scopeRows))
 	issueLines := renderPanel(issues, heading, m.issueLines(issues.rows, issues.contentWidth()))
 	var lines []string
 	if details.width > 0 {
@@ -291,7 +292,10 @@ func (m model) issueLines(height, width int) []string {
 		lines = strings.Split(ansi.Wrap("Could not load issues: "+printable(m.err.Error()), max(1, width), " "), "\n")
 		return append(lines, "Install bd and ensure it is on PATH.", "Open a beads project or run bd init there.", "Press r to retry.")
 	case len(m.rows) == 0:
-		return []string{"No issues in this project.", "Press n to create one."}
+		if len(m.issues) == 0 {
+			return []string{"No issues in this project.", "Press n to create one."}
+		}
+		return []string{"No " + m.filter.name() + " in this scope.", "Switch filters to see other issues."}
 	}
 	query := m.activeSearch()
 	sensitive := strings.IndexFunc(query, unicode.IsUpper) >= 0

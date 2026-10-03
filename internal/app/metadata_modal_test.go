@@ -23,7 +23,7 @@ func (l modalLoader) Show(ctx context.Context, id string) (beads.Issue, error) {
 }
 
 func modalModel(issues []beads.Issue, loader Loader) model {
-	m := newModel(context.Background(), loader)
+	m := legacyModel(context.Background(), loader)
 	updated, _ := m.Update(loadedMsg{issues: issues})
 	return updated.(model)
 }

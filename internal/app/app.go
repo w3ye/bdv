@@ -95,6 +95,48 @@ type labelsSavedMsg struct {
 	err error
 }
 
+// issueFilter describes the active projection of the complete bd issue list.
+// The zero value deliberately starts with open tasks.
+type issueFilter uint8
+
+const (
+	filterOpenTasks issueFilter = iota
+	filterAll
+	filterBlocked
+	filterClosed
+	filterInProgress
+)
+
+func (f issueFilter) name() string {
+	switch f {
+	case filterAll:
+		return "all"
+	case filterBlocked:
+		return "blocked"
+	case filterClosed:
+		return "closed"
+	case filterInProgress:
+		return "in_progress"
+	default:
+		return "open tasks"
+	}
+}
+
+func (f issueFilter) matches(issue beads.Issue) bool {
+	switch f {
+	case filterAll:
+		return true
+	case filterBlocked:
+		return issue.Status == "blocked"
+	case filterClosed:
+		return issue.Status == "closed"
+	case filterInProgress:
+		return issue.Status == "in_progress"
+	default:
+		return issue.IssueType == "task" && issue.Status == "open"
+	}
+}
+
 type model struct {
 	initialized         *bool
 	ctx                 context.Context
@@ -104,6 +146,7 @@ type model struct {
 	rows                []treeRow
 	fullRows            []treeRow
 	scopeRows           []treeRow
+	filter              issueFilter
 	collapsed           map[string]map[string]bool
 	hasLoaded           bool
 	loadPending         bool
@@ -918,8 +961,9 @@ func (m *model) reconcileIssues(issues []beads.Issue) {
 	m.clampDetailsScroll()
 }
 
-// rebuildRows retains the complete parent tree, then projects only the active
-// scope. A deleted focus root restores the full tree.
+// rebuildRows retains the complete parent tree, then filters the focused
+// subtree before applying collapsed branches. A deleted focus root restores
+// the un-focused scope, but does not change the active filter.
 func (m *model) rebuildRows() {
 	m.hoveredID = ""
 	m.fullRows = buildTree(m.issues)
@@ -940,12 +984,12 @@ func (m *model) rebuildRows() {
 			}
 		}
 	}
-	m.scopeRows = m.fullRows
+	source := m.fullRows
 	if m.focusRootID != "" {
 		found := false
 		for i := range m.fullRows {
 			if m.fullRows[i].Issue.ID == m.focusRootID {
-				m.scopeRows = focusedRows(m.fullRows, i)
+				source = focusedRows(m.fullRows, i)
 				found = true
 				break
 			}
@@ -957,7 +1001,25 @@ func (m *model) rebuildRows() {
 			m.feedback = "Focused issue is no longer in the issue list; showing all issues."
 		}
 	}
+	m.scopeRows = source
+	if m.filter != filterAll {
+		m.scopeRows = filterTree(source, m.filter.matches)
+	}
 	m.rows = projectTree(m.scopeRows, m.collapsed[m.focusRootID])
+}
+
+// setFilter changes the visible projection without discarding source issues,
+// selection identity, focused subtree, search query, or collapsed branches.
+func (m *model) setFilter(filter issueFilter) {
+	if m.filter == filter {
+		return
+	}
+	m.filter = filter
+	m.feedback = ""
+	m.reconcileIssues(m.issues)
+	if m.searching {
+		m.previewSearch()
+	}
 }
 
 // canCollapse reports actual children in the complete active scope; stale
@@ -1395,21 +1457,26 @@ func (m *model) jumpToParent() {
 		m.feedback = "This issue has no parent."
 		return
 	}
-	for i := range m.rows {
-		if m.rows[i].Issue.ID == issue.Parent {
-			m.selectRow(i)
-			return
+	parent := issue.Parent
+	for i := range m.issues {
+		if m.issues[i].ID != parent {
+			continue
 		}
-	}
-	if issue.ID == m.focusRootID {
-		for i := range m.issues {
-			if m.issues[i].ID == issue.Parent {
-				m.exitFocus(issue.Parent)
-				return
-			}
+		hidden := m.filter != filterAll && !m.filter.matches(m.issues[i])
+		if hidden {
+			m.setFilter(filterAll)
 		}
+		if m.focusRootID != "" && !m.rowContains(parent) {
+			m.exitFocus(parent)
+		} else {
+			m.selectScopedIssue(parent)
+		}
+		if hidden {
+			m.feedback = "Showing all issues to reveal parent " + printable(parent) + "."
+		}
+		return
 	}
-	m.feedback = "Parent " + printable(issue.Parent) + " is not in the issue list."
+	m.feedback = "Parent " + printable(parent) + " is not in the issue list."
 }
 
 func (m model) View() string {

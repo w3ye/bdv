@@ -54,7 +54,7 @@ func exerciseLabelProgram(t *testing.T, loader Loader, id string) model {
 	keys := make(chan model, 1)
 	saved := make(chan model, 1)
 	done := make(chan tea.Model, 1)
-	program := tea.NewProgram(labelProgram{model: newModel(ctx, loader), ready: ready, keys: keys, saved: saved}, tea.WithInput(input), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignalHandler())
+	program := tea.NewProgram(labelProgram{model: legacyModel(ctx, loader), ready: ready, keys: keys, saved: saved}, tea.WithInput(input), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignalHandler())
 	go func() {
 		final, _ := program.Run()
 		done <- final
