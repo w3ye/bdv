@@ -9,7 +9,6 @@ import (
 	"bdv/internal/beads"
 	"github.com/charmbracelet/bubbles/spinner"
 	tea "github.com/charmbracelet/bubbletea"
-	"github.com/charmbracelet/lipgloss"
 )
 
 // Loader is the I/O boundary between the UI and the selected beads project.
@@ -50,21 +49,25 @@ type loadedMsg struct {
 }
 
 type model struct {
-	initialized *bool
-	ctx         context.Context
-	loader      Loader
-	spinner     spinner.Model
-	issues      []beads.Issue
-	err         error
-	loading     bool
-	quitting    bool
-	width       int
-	height      int
+	initialized   *bool
+	ctx           context.Context
+	loader        Loader
+	spinner       spinner.Model
+	issues        []beads.Issue
+	rows          []treeRow
+	selected      int
+	scroll        int
+	detailsScroll int
+	err           error
+	loading       bool
+	quitting      bool
+	width         int
+	height        int
 }
 
 func newModel(ctx context.Context, loader Loader) model {
 	s := spinner.New(spinner.WithSpinner(spinner.Dot))
-	return model{ctx: ctx, loader: loader, spinner: s, loading: true, width: 80}
+	return model{ctx: ctx, loader: loader, spinner: s, loading: true, width: 80, height: 24}
 }
 
 func (m model) Init() tea.Cmd {
@@ -95,7 +98,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, tea.Quit
 		case "r":
 			if !m.loading {
-				m.loading, m.err, m.issues = true, nil, nil
+				m.loading, m.err, m.issues, m.rows = true, nil, nil, nil
+				m.selected, m.scroll, m.detailsScroll = 0, 0, 0
 				return m, tea.Batch(m.load(), m.spinner.Tick)
 			}
 		}
@@ -103,6 +107,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.width, m.height = max(1, msg.Width), max(1, msg.Height)
 	case loadedMsg:
 		m.loading, m.issues, m.err = false, msg.issues, msg.err
+		m.rows = buildTree(msg.issues)
+		m.selected, m.scroll, m.detailsScroll = 0, 0, 0
 	case spinner.TickMsg:
 		if m.loading {
 			var cmd tea.Cmd
@@ -117,28 +123,5 @@ func (m model) View() string {
 	if m.quitting {
 		return ""
 	}
-	var body string
-	switch {
-	case m.loading:
-		body = m.spinner.View() + " Loading issues…"
-	case m.err != nil:
-		body = fmt.Sprintf("Could not load issues: %s\n\nInstall bd and ensure it is on PATH.\nOpen a beads project, pass its directory to bdv, or run bd init there.", m.err)
-	case len(m.issues) == 0:
-		body = "No issues in this project.\nCreate one with bd create, then press r to reload."
-	default:
-		noun := "issues"
-		if len(m.issues) == 1 {
-			noun = "issue"
-		}
-		body = fmt.Sprintf("Loaded %d %s.", len(m.issues), noun)
-	}
-	help := "q / Ctrl+C quit"
-	if !m.loading {
-		help = "r retry / reload · " + help
-	}
-	style := lipgloss.NewStyle().Width(m.width).MaxWidth(m.width)
-	if m.height > 0 {
-		style = style.MaxHeight(m.height)
-	}
-	return style.Render("bdv\n\n" + body + "\n\n" + help)
+	return m.renderPanels()
 }

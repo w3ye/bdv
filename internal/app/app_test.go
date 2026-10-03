@@ -14,6 +14,8 @@ import (
 	"bdv/internal/beads"
 	tea "github.com/charmbracelet/bubbletea"
 	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+	"github.com/muesli/termenv"
 )
 
 type loaderFunc func(context.Context) ([]beads.Issue, error)
@@ -29,10 +31,10 @@ func TestLoadStates(t *testing.T) {
 		err    error
 		want   []string
 	}{
-		{name: "loaded", issues: make([]beads.Issue, 2), want: []string{"Loaded 2 issues"}},
+		{name: "loaded", issues: []beads.Issue{{ID: "bdv-1", Title: "First"}, {ID: "bdv-2", Title: "Second"}}, want: []string{"Issues", "Details", "bdv-1", "First", "bdv-2"}},
 		{name: "empty", want: []string{"No issues", "bd create"}},
-		{name: "missing CLI", err: errors.New("bd executable not found"), want: []string{"bd executable not found", "Install", "PATH", "r retry"}},
-		{name: "missing project", err: errors.New("no beads project found"), want: []string{"no beads project found", "bd init", "r retry"}},
+		{name: "missing CLI", err: errors.New("bd executable not found"), want: []string{"Could not load issues:", "bd executable not", "Install", "PATH", "Press r to retry."}},
+		{name: "missing project", err: errors.New("no beads project found"), want: []string{"Could not load issues:", "no beads project", "bd init", "Press r to retry."}},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			calls := 0
@@ -133,8 +135,8 @@ func TestRetryAfterLoadError(t *testing.T) {
 			updated, _ = updated.Update(msg)
 		}
 	}
-	if !strings.Contains(updated.View(), "Loaded 1 issue") {
-		t.Fatalf("retry view: %q", updated.View())
+	if !strings.Contains(updated.View(), "Issues") || !strings.Contains(updated.View(), "Details") {
+		t.Fatalf("retry did not display loaded panels: %q", updated.View())
 	}
 }
 
@@ -223,5 +225,83 @@ func TestRunRestoresTerminalOnInputStartupFailure(t *testing.T) {
 	}
 	if strings.LastIndex(terminal, "\x1b[?25h") <= entered {
 		t.Fatalf("cursor was not restored after startup failure: %q", terminal)
+	}
+}
+
+func TestPanelGeometryUnicodeAndScrolling(t *testing.T) {
+	priority := 1
+	issues := []beads.Issue{
+		{ID: "root", Title: "Parent 🧑🏽‍💻", Status: "open", IssueType: "epic", Priority: &priority},
+		{ID: "root.1", Parent: "root", Title: strings.Repeat("界👩‍💻é", 30), Status: "blocked", IssueType: "feature"},
+		{ID: "root.2", Parent: "root", Title: "Third", Status: "closed", IssueType: "task"},
+		{ID: "root.3", Parent: "root", Title: "Fourth", Status: "unrecognized", IssueType: "unrecognized"},
+	}
+	m := newModel(context.Background(), loaderFunc(nil))
+	updated, _ := m.Update(loadedMsg{issues: issues})
+	m = updated.(model)
+	for _, size := range []struct{ width, height int }{{90, 12}, {52, 6}, {51, 8}, {23, 5}, {8, 3}, {2, 2}, {1, 1}} {
+		updated, _ = m.Update(tea.WindowSizeMsg{Width: size.width, Height: size.height})
+		m = updated.(model)
+		lines := strings.Split(m.View(), "\n")
+		if len(lines) != size.height {
+			t.Errorf("size %dx%d: rendered %d lines", size.width, size.height, len(lines))
+		}
+		for _, line := range lines {
+			if got := lipgloss.Width(line); got != size.width {
+				t.Errorf("size %dx%d: line has %d cells: %q", size.width, size.height, got, line)
+			}
+		}
+		x, y, width, height := m.issueViewport()
+		if x < 0 || y < 0 || width < 0 || height < 0 || x+width > size.width || y+height > size.height {
+			t.Errorf("size %dx%d: invalid issue viewport %d,%d %dx%d", size.width, size.height, x, y, width, height)
+		}
+	}
+	updated, _ = m.Update(tea.WindowSizeMsg{Width: 95, Height: 7})
+	m = updated.(model)
+	if !strings.Contains(ansi.Strip(m.View()), "└─") && !strings.Contains(ansi.Strip(m.View()), "├─") {
+		t.Fatalf("hierarchy branches missing: %q", m.View())
+	}
+	if m.selectedID() != "root" {
+		t.Fatalf("selected issue = %q", m.selectedID())
+	}
+	m.scroll, m.selected = 2, 3
+	if !strings.Contains(ansi.Strip(m.View()), "root.3") {
+		t.Fatalf("offscreen row did not appear after scrolling: %q", m.View())
+	}
+	if !strings.Contains(ansi.Strip(m.View()), "▸") {
+		t.Fatalf("selected row was not distinguished: %q", m.View())
+	}
+	updated, _ = m.Update(tea.WindowSizeMsg{Width: 95, Height: 12})
+	m = updated.(model)
+	if m.visibleIssueStart() != 0 {
+		t.Fatalf("scroll was not clamped after resize: %d", m.visibleIssueStart())
+	}
+	if !strings.Contains(ansi.Strip(m.View()), "root.1") {
+		t.Fatalf("resize hid previously offscreen rows: %q", m.View())
+	}
+}
+
+func TestIssueColorsAndUnknownStatus(t *testing.T) {
+	previous := lipgloss.ColorProfile()
+	lipgloss.SetColorProfile(termenv.TrueColor)
+	defer lipgloss.SetColorProfile(previous)
+	for _, tt := range []struct{ kind, rgb string }{
+		{"epic", "168;85;247"}, {"feature", "34;197;94"},
+		{"chore", "249;115;22"}, {"bug", "239;68;68"},
+		{"task", "156;163;175"}, {"unknown", "156;163;175"},
+	} {
+		t.Run(tt.kind, func(t *testing.T) {
+			m := newModel(context.Background(), loaderFunc(nil))
+			m.loading = false
+			m.rows = []treeRow{{Issue: beads.Issue{ID: "bdv-1", Title: "colored title", IssueType: tt.kind, Status: "unexpected"}}}
+			m.selected = -1
+			row := m.issueLines(1, 50)[0]
+			if !strings.Contains(row, "38;2;"+tt.rgb+"m") {
+				t.Errorf("%s lacks expected title color: %q", tt.kind, row)
+			}
+			if !strings.Contains(ansi.Strip(row), "\uf128 P? bdv-1 colored title") {
+				t.Errorf("%s lacks unknown status/priority fallback: %q", tt.kind, row)
+			}
+		})
 	}
 }

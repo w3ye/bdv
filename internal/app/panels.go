@@ -1,0 +1,260 @@
+package app
+
+import (
+	"fmt"
+	"strings"
+	"unicode"
+
+	"bdv/internal/beads"
+	"github.com/charmbracelet/lipgloss"
+	"github.com/charmbracelet/x/ansi"
+)
+
+var typeColors = map[string]lipgloss.Color{
+	"epic": "#A855F7", "feature": "#22C55E", "chore": "#F97316",
+	"bug": "#EF4444", "task": "#9CA3AF",
+}
+
+// Geometry is shared by rendering and input hit-testing. Coordinates are
+// zero-based screen cells; rowY is the first issue row, not the panel heading.
+type panelGeometry struct {
+	x, width, height, rowY, rows int
+	border                       bool
+}
+
+func newPanel(x, width, height int) panelGeometry {
+	g := panelGeometry{x: x, width: width, height: height, rowY: 1, rows: max(0, height-1)}
+	if width >= 4 && height >= 5 {
+		g.border, g.rowY, g.rows = true, 3, height-4
+	}
+	return g
+}
+
+func (g panelGeometry) contentWidth() int {
+	if g.border {
+		return g.width - 2
+	}
+	return g.width
+}
+
+// issueViewport returns the clickable, visible issue cells. Compact layouts
+// still expose only the Issues panel, never the Details panel or footer.
+func (m model) issueViewport() (x, y, width, height int) {
+	g, _ := m.panelLayout()
+	if g.border {
+		return g.x + 1, g.rowY, g.contentWidth(), g.rows
+	}
+	return g.x, g.rowY, g.contentWidth(), g.rows
+}
+
+func (m model) issueViewportHeight() int {
+	_, _, _, height := m.issueViewport()
+	return height
+}
+
+// visibleIssueStart uses the same scroll clamp as rendering. Mouse hit tests
+// must use this index after a resize, when the previous scroll may be too high.
+func (m model) visibleIssueStart() int {
+	return min(max(0, m.scroll), max(0, len(m.rows)-m.issueViewportHeight()))
+}
+
+func (m model) selectedIssue() *beads.Issue {
+	if m.selected < 0 || m.selected >= len(m.rows) {
+		return nil
+	}
+	return &m.rows[m.selected].Issue
+}
+
+func (m model) selectedID() string {
+	if issue := m.selectedIssue(); issue != nil {
+		return issue.ID
+	}
+	return ""
+}
+
+func (m model) panelLayout() (panelGeometry, panelGeometry) {
+	w, h := max(1, m.width), max(1, m.height)
+	if h >= 3 {
+		h-- // reserve one terminal line for the mode/search/help footer
+	}
+	if w < 52 {
+		return newPanel(0, w, h), panelGeometry{}
+	}
+	left := w * 55 / 100
+	return newPanel(0, left, h), newPanel(left+1, w-left-1, h)
+}
+
+func (m model) renderPanels() string {
+	issues, details := m.panelLayout()
+	issueLines := renderPanel(issues, "Issues", m.issueLines(issues.rows, issues.contentWidth()))
+	var lines []string
+	if details.width > 0 {
+		detailLines := renderPanel(details, "Details", m.detailLines(details.rows))
+		for i := range issueLines {
+			lines = append(lines, issueLines[i]+" "+detailLines[i])
+		}
+	} else {
+		lines = issueLines
+	}
+	if max(1, m.height) >= 3 {
+		lines = append(lines, fit("NORMAL · Search: — · Help: r reload · q quit", max(1, m.width)))
+	}
+	return strings.Join(lines, "\n")
+}
+
+func renderPanel(g panelGeometry, heading string, content []string) []string {
+	if g.height == 0 {
+		return nil
+	}
+	lines := make([]string, 0, g.height)
+	if !g.border {
+		lines = append(lines, fit(heading, g.width))
+		for row := range g.rows {
+			if row < len(content) {
+				lines = append(lines, fit(content[row], g.width))
+			} else {
+				lines = append(lines, fit("", g.width))
+			}
+		}
+		return lines
+	}
+	inner := g.contentWidth()
+	lines = append(lines, "╭"+strings.Repeat("─", inner)+"╮")
+	lines = append(lines, "│"+fit(heading, inner)+"│")
+	lines = append(lines, "├"+strings.Repeat("─", inner)+"┤")
+	for row := range g.rows {
+		if row < len(content) {
+			lines = append(lines, "│"+fit(content[row], inner)+"│")
+		} else {
+			lines = append(lines, "│"+strings.Repeat(" ", inner)+"│")
+		}
+	}
+	lines = append(lines, "╰"+strings.Repeat("─", inner)+"╯")
+	return lines
+}
+
+// fit measures terminal cells rather than bytes or runes, keeping panel edges
+// aligned even for emoji, combining characters and colored issue titles.
+func fit(text string, width int) string {
+	if width <= 0 {
+		return ""
+	}
+	text = ansi.Truncate(text, width, "…")
+	return text + strings.Repeat(" ", max(0, width-lipgloss.Width(text)))
+}
+
+// CLI fields are untrusted display text: never allow control characters to
+// inject a new line, terminal escape, or an extra panel border.
+func printable(text string) string {
+	return strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) {
+			return ' '
+		}
+		return r
+	}, text)
+}
+
+func statusIcon(status string) string {
+	switch status {
+	case "open":
+		return "\uf10c" // nf-fa-circle_o
+	case "in_progress":
+		return "\uf110" // nf-fa-spinner
+	case "blocked":
+		return "\uf023" // nf-fa-lock
+	case "closed":
+		return "\uf00c" // nf-fa-check
+	case "deferred":
+		return "\uf017" // nf-fa-clock_o
+	default:
+		return "\uf128" // nf-fa-question
+	}
+}
+
+func priority(issue beads.Issue) string {
+	if issue.Priority == nil {
+		return "P?"
+	}
+	return fmt.Sprintf("P%d", *issue.Priority)
+}
+
+func branch(row treeRow) string {
+	var b strings.Builder
+	for _, next := range row.AncestorHasNext {
+		if next {
+			b.WriteString("│  ")
+		} else {
+			b.WriteString("   ")
+		}
+	}
+	if row.Depth > 0 {
+		if row.IsLast {
+			b.WriteString("└─ ")
+		} else {
+			b.WriteString("├─ ")
+		}
+	}
+	return b.String()
+}
+
+func (m model) issueLines(height, width int) []string {
+	lines := make([]string, 0, height)
+	switch {
+	case m.loading:
+		return []string{m.spinner.View() + " Loading issues…"}
+	case m.err != nil:
+		lines = strings.Split(ansi.Wrap("Could not load issues: "+printable(m.err.Error()), max(1, width), " "), "\n")
+		return append(lines, "Install bd and ensure it is on PATH.", "Open a beads project or run bd init there.", "Press r to retry.")
+	case len(m.rows) == 0:
+		return []string{"No issues in this project.", "Create one with bd create, then press r to reload."}
+	}
+	start := m.visibleIssueStart()
+	for i := start; i < len(m.rows) && len(lines) < height; i++ {
+		row := m.rows[i]
+		id := printable(row.Issue.ID)
+		if id == "" {
+			id = "?"
+		}
+		prefix := "  "
+		if i == m.selected {
+			prefix = "▸ "
+		}
+		prefix += branch(row) + statusIcon(row.Issue.Status) + " " + priority(row.Issue) + " " + id + " "
+		titleWidth := max(0, width-lipgloss.Width(prefix))
+		title := ansi.Truncate(printable(row.Issue.Title), titleWidth, "…")
+		color, ok := typeColors[row.Issue.IssueType]
+		if !ok {
+			color = typeColors["task"]
+		}
+		text := prefix + lipgloss.NewStyle().Foreground(color).Render(title)
+		text = fit(text, width)
+		if i == m.selected {
+			text = lipgloss.NewStyle().Background(lipgloss.Color("#334155")).Bold(true).Render(text)
+		}
+		lines = append(lines, text)
+	}
+	return lines
+}
+
+func (m model) detailLines(height int) []string {
+	if m.loading {
+		return []string{"Waiting for issues…"}
+	}
+	if m.err != nil || len(m.rows) == 0 {
+		return []string{"Select an issue to view details."}
+	}
+	issue := m.selectedIssue()
+	if issue == nil {
+		return []string{"Select an issue to view details."}
+	}
+	typeName := printable(issue.IssueType)
+	if typeName == "" {
+		typeName = "unknown"
+	}
+	lines := []string{printable(issue.ID) + " · " + printable(issue.Title), "", "Status: " + printable(issue.Status), "Type: " + typeName, "Priority: " + priority(*issue)}
+	if issue.Description != "" {
+		lines = append(lines, "", "Description: "+printable(issue.Description))
+	}
+	start := min(max(0, m.detailsScroll), max(0, len(lines)-height))
+	return lines[start:]
+}
