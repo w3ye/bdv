@@ -21,7 +21,7 @@ func run(args []string) error {
 		return fmt.Errorf("usage: bdv [project-directory]")
 	}
 	if len(args) == 1 && (args[0] == "-h" || args[0] == "--help") {
-		fmt.Fprintln(os.Stdout, "Usage: bdv [project-directory]\n\nLoads issues from the current directory by default.\nKeys: q / Ctrl+C quit; r retry / reload.")
+		fmt.Fprintln(os.Stdout, "Usage: bdv [project-directory]\n\nLoads issues from the current directory by default.\nKeys: j/k select; gg/G first/last; @ parent; r retry / reload; q / Ctrl+C quit.\nHover over an issue to select it in terminals with mouse motion support.")
 		return nil
 	}
 	directory, err := os.Getwd()

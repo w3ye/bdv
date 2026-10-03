@@ -305,3 +305,204 @@ func TestIssueColorsAndUnknownStatus(t *testing.T) {
 		})
 	}
 }
+
+func navigationModel(issues []beads.Issue) model {
+	m := newModel(context.Background(), loaderFunc(nil))
+	updated, _ := m.Update(loadedMsg{issues: issues})
+	return updated.(model)
+}
+
+func navigate(m model, key string) model {
+	updated, _ := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune(key)})
+	return updated.(model)
+}
+
+func TestSelectionNavigationAndReload(t *testing.T) {
+	issues := []beads.Issue{
+		{ID: "a", Title: "first"},
+		{ID: "b", Parent: "a", Title: "second"},
+		{ID: "c", Parent: "b", Title: "third"},
+		{ID: "d", Title: "fourth"},
+	}
+	m := navigationModel(issues)
+	m.width, m.height = 80, 6 // one issue row; selection must scroll
+	m = navigate(m, "k")
+	if m.selectedID() != "a" {
+		t.Fatalf("k crossed first row: %s", m.selectedID())
+	}
+	m = navigate(m, "G")
+	if m.selectedID() != "d" || m.visibleIssueStart() != m.selected {
+		t.Fatalf("G did not reveal final row: %s scroll=%d", m.selectedID(), m.scroll)
+	}
+	m = navigate(m, "j")
+	if m.selectedID() != "d" {
+		t.Fatalf("j crossed final row: %s", m.selectedID())
+	}
+	m = navigate(m, "g")
+	if m.selectedID() != "d" {
+		t.Fatal("single g should wait for a second g")
+	}
+	m = navigate(m, "j") // another command cancels pending g without swallowing j
+	m = navigate(m, "g")
+	m = navigate(m, "g")
+	if m.selectedID() != "a" || m.visibleIssueStart() != 0 {
+		t.Fatalf("gg did not reveal first row: %s scroll=%d", m.selectedID(), m.scroll)
+	}
+	m.detailsScroll = 3
+	m = navigate(m, "j")
+	if m.selectedID() != "b" || m.detailsScroll != 0 || !strings.Contains(ansi.Strip(m.View()), "b · second") {
+		t.Fatalf("selection did not reset Details: %s scroll=%d", m.selectedID(), m.detailsScroll)
+	}
+	m.detailsScroll = 2
+	m = navigate(m, "k")
+	if m.selectedID() != "a" || m.detailsScroll != 0 {
+		t.Fatalf("k did not select previous row: %s", m.selectedID())
+	}
+	m = navigate(m, "G")
+	updated, cmd := m.Update(tea.KeyMsg{Type: tea.KeyRunes, Runes: []rune{'r'}})
+	if cmd == nil {
+		t.Fatal("reload was not scheduled")
+	}
+	m = updated.(model)
+	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{issues[3], issues[0], issues[1], issues[2]}})
+	m = updated.(model)
+	if m.selectedID() != "d" || m.visibleIssueStart() != m.selected {
+		t.Fatalf("reload lost selected ID or visibility: %s scroll=%d", m.selectedID(), m.scroll)
+	}
+	updated, _ = m.Update(loadedMsg{issues: issues[:3]})
+	if updated.(model).selectedID() != "a" {
+		t.Fatal("missing selection did not fall back to first row")
+	}
+}
+
+func TestParentJumpAndFeedback(t *testing.T) {
+	m := navigationModel([]beads.Issue{
+		{ID: "a"}, {ID: "b", Parent: "a"}, {ID: "c", Parent: "b"},
+		{ID: "orphan", Parent: "missing"},
+	})
+	m.height = 6
+	m = navigate(m, "G")
+	m = navigate(m, "@")
+	if m.selectedID() != "orphan" || !strings.Contains(m.View(), "Parent missing is not in the issue list") {
+		t.Fatalf("missing parent should leave selection and explain: %s", m.View())
+	}
+	m = navigate(m, "g")
+	m = navigate(m, "g")
+	m = navigate(m, "@")
+	if m.selectedID() != "a" || !strings.Contains(m.View(), "This issue has no parent") {
+		t.Fatalf("root parent feedback missing: %s", m.View())
+	}
+	m = navigate(m, "j")
+	m = navigate(m, "j")
+	m.detailsScroll = 4
+	m = navigate(m, "@")
+	if m.selectedID() != "b" || m.detailsScroll != 0 || m.visibleIssueStart() != m.selected {
+		t.Fatalf("parent not selected and revealed: %s scroll=%d details=%d", m.selectedID(), m.scroll, m.detailsScroll)
+	}
+}
+
+func TestHoverHitTestingAndResizeVisibility(t *testing.T) {
+	issues := []beads.Issue{{ID: "a"}, {ID: "b"}, {ID: "c"}, {ID: "d"}, {ID: "e"}}
+	m := navigationModel(issues)
+	for _, size := range []struct{ width, height int }{{80, 8}, {35, 8}} {
+		m = navigate(navigate(m, "g"), "g")
+		updated, _ := m.Update(tea.WindowSizeMsg{Width: size.width, Height: size.height})
+		m = updated.(model)
+		x, y, width, height := m.issueViewport()
+		hover := func(px, py int, action tea.MouseAction) {
+			updated, _ = m.Update(tea.MouseMsg{X: px, Y: py, Action: action})
+			m = updated.(model)
+		}
+		m.detailsScroll = 5
+		hover(x+width-1, y+1, tea.MouseActionMotion)
+		if m.selectedID() != "b" || m.detailsScroll != 0 {
+			t.Fatalf("%d-wide hover failed: id=%s details=%d", size.width, m.selectedID(), m.detailsScroll)
+		}
+		for _, point := range [][2]int{{x - 1, y}, {x + width, y}, {x, y - 1}, {x, y + height}, {size.width - 1, size.height - 1}} {
+			hover(point[0], point[1], tea.MouseActionMotion)
+			if m.selectedID() != "b" {
+				t.Fatalf("non-row hover at %v selected %s", point, m.selectedID())
+			}
+		}
+		hover(x, y, tea.MouseActionPress)
+		if m.selectedID() != "b" {
+			t.Fatal("click should not masquerade as hover")
+		}
+	}
+	m = navigate(m, "G")
+	updated, _ := m.Update(tea.WindowSizeMsg{Width: 80, Height: 6})
+	m = updated.(model)
+	x, y, _, height := m.issueViewport()
+	if m.selectedID() != "e" || m.selected < m.visibleIssueStart() || m.selected >= m.visibleIssueStart()+height {
+		t.Fatalf("resize hid selected issue: %s scroll=%d", m.selectedID(), m.scroll)
+	}
+	updated, _ = m.Update(tea.MouseMsg{X: x, Y: y, Action: tea.MouseActionMotion})
+	m = updated.(model)
+	if m.selectedID() != "e" {
+		t.Fatalf("hover after scroll selected wrong row: %s", m.selectedID())
+	}
+}
+
+type navigationProgram struct {
+	model
+	loaded chan struct{}
+	keys   chan string
+}
+
+func (p navigationProgram) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
+	next, cmd := p.model.Update(msg)
+	p.model = next.(model)
+	if _, ok := msg.(loadedMsg); ok {
+		close(p.loaded)
+	}
+	if key, ok := msg.(tea.KeyMsg); ok {
+		p.keys <- key.String()
+	}
+	return p, cmd
+}
+
+func TestProgramKeyboardInteraction(t *testing.T) {
+	input, writer := io.Pipe()
+	defer input.Close()
+	defer writer.Close()
+	ready := make(chan struct{})
+	done := make(chan tea.Model, 1)
+	keys := make(chan string, 1)
+	program := tea.NewProgram(navigationProgram{
+		model: newModel(context.Background(), loaderFunc(func(context.Context) ([]beads.Issue, error) {
+			return []beads.Issue{{ID: "parent"}, {ID: "child", Parent: "parent"}}, nil
+		})),
+		loaded: ready,
+		keys:   keys,
+	}, tea.WithInput(input), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignalHandler())
+	go func() {
+		result, _ := program.Run()
+		done <- result
+	}()
+	select {
+	case <-ready:
+	case <-time.After(2 * time.Second):
+		t.Fatal("interactive program did not load")
+	}
+	for _, key := range []byte("G@Gggq") {
+		if _, err := writer.Write([]byte{key}); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case got := <-keys:
+			if got != string(key) {
+				t.Fatalf("input %q decoded as %q", key, got)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("program did not process %q", key)
+		}
+	}
+	select {
+	case result := <-done:
+		if got := result.(navigationProgram).selectedID(); got != "parent" {
+			t.Fatalf("real keyboard input ended on %s, want parent", got)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("interactive program did not process keys and quit")
+	}
+}

@@ -97,7 +97,11 @@ func (m model) renderPanels() string {
 		lines = issueLines
 	}
 	if max(1, m.height) >= 3 {
-		lines = append(lines, fit("NORMAL · Search: — · Help: r reload · q quit", max(1, m.width)))
+		footer := "NORMAL · j/k move · gg/G first/last · @ parent · r reload · q quit"
+		if m.feedback != "" {
+			footer = m.feedback
+		}
+		lines = append(lines, fit(footer, max(1, m.width)))
 	}
 	return strings.Join(lines, "\n")
 }
