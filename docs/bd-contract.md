@@ -93,6 +93,13 @@ string-array `labels`. Free text also includes `acceptance_criteria` and
 Optional fields such as `parent`, `started_at`, and empty relationships can be
 omitted. Root issues have no `parent`; do not derive parents from dotted IDs.
 
+The issue browser constructs its flat preorder tree from explicit `parent`
+fields, not `blocks` edges or dotted ID prefixes. Roots and siblings sort by
+ID, so a list refresh cannot reshuffle the tree. Unknown parents become roots;
+when malformed data contains a parent cycle, the smallest-ID member becomes a
+root and the other relations remain visible. Rows carry depth, last-sibling,
+and ancestor-continuation flags for rendering indentation and branch guides.
+
 ### List: edge records
 
 This is a field-selected excerpt of a genuine row from
