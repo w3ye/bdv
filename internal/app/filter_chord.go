@@ -10,6 +10,8 @@ func filterChordChoice(key string) (issueFilter, bool) {
 	switch BindingAction(ModeFilter, key) {
 	case "all":
 		return filterAll, true
+	case "open":
+		return filterOpen, true
 	case "blocked":
 		return filterBlocked, true
 	case "closed":

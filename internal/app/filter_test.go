@@ -61,6 +61,7 @@ func TestFilterDefaultProjectionAndRawStatusModes(t *testing.T) {
 		filter issueFilter
 		ids    []string
 	}{
+		{filterOpen, []string{"epic", "deep", "deep-child", "other"}},
 		{filterBlocked, []string{"blocked-epic", "hidden"}},
 		{filterClosed, []string{"closed-feature"}},
 		{filterInProgress, []string{"doing"}},
@@ -72,6 +73,10 @@ func TestFilterDefaultProjectionAndRawStatusModes(t *testing.T) {
 		if !strings.Contains(m.View(), tc.filter.name()) {
 			t.Fatalf("active filter %s missing from heading", tc.filter.name())
 		}
+	}
+	m.setFilter(filterOpen)
+	if m.scopeRows[1].Issue.Parent != "hidden" || !strings.Contains(m.View(), "open (4)") {
+		t.Fatal("all-open projection lost raw parent or filter indicator")
 	}
 }
 

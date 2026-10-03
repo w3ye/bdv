@@ -105,6 +105,7 @@ type issueFilter uint8
 const (
 	filterOpenTasks issueFilter = iota
 	filterAll
+	filterOpen
 	filterBlocked
 	filterClosed
 	filterInProgress
@@ -114,6 +115,8 @@ func (f issueFilter) name() string {
 	switch f {
 	case filterAll:
 		return "all"
+	case filterOpen:
+		return "open"
 	case filterBlocked:
 		return "blocked"
 	case filterClosed:
@@ -129,6 +132,8 @@ func (f issueFilter) matches(issue beads.Issue) bool {
 	switch f {
 	case filterAll:
 		return true
+	case filterOpen:
+		return issue.Status == "open"
 	case filterBlocked:
 		return issue.Status == "blocked"
 	case filterClosed:

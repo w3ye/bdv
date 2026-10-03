@@ -111,8 +111,9 @@ var statusBindings = []Binding{
 	{"ctrl+c", "quit", "Application", "quit-force"},
 }
 var filterBindings = []Binding{
-	{"a", "all", "Filter", "all"}, {"b", "blocked", "Filter", "blocked"},
-	{"c", "closed", "Filter", "closed"}, {"i", "in_progress", "Filter", "in_progress"},
+	{"a", "all", "Filter", "all"}, {"o", "open", "Filter", "open"},
+	{"b", "blocked", "Filter", "blocked"}, {"c", "closed", "Filter", "closed"},
+	{"i", "in_progress", "Filter", "in_progress"},
 	{"esc", "cancel (1s timeout)", "Filter", "cancel"},
 	{"ctrl+c", "quit", "Application", "quit-force"},
 }

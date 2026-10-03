@@ -20,21 +20,24 @@ func filterKey(m model, key string) (model, tea.Cmd) {
 }
 
 func TestFilterChordChoicesSelectionAndWatch(t *testing.T) {
-	issues := []beads.Issue{{ID: "a", IssueType: "task", Status: "open"}, {ID: "b", IssueType: "bug", Status: "blocked"}, {ID: "c", IssueType: "task", Status: "closed"}, {ID: "i", IssueType: "feature", Status: "in_progress", Description: strings.Repeat("detail line\n", 40)}}
+	issues := []beads.Issue{{ID: "a", IssueType: "task", Status: "open"}, {ID: "b", IssueType: "bug", Status: "blocked"}, {ID: "c", IssueType: "task", Status: "closed"}, {ID: "e", IssueType: "feature", Status: "open"}, {ID: "i", IssueType: "feature", Status: "in_progress", Description: strings.Repeat("detail line\n", 40)}}
 	for _, tc := range []struct {
 		key  string
 		want issueFilter
 		id   string
-	}{{"a", filterAll, "a"}, {"b", filterBlocked, "b"}, {"c", filterClosed, "c"}, {"i", filterInProgress, "i"}} {
+	}{{"a", filterAll, "a"}, {"o", filterOpen, "a"}, {"b", filterBlocked, "b"}, {"c", filterClosed, "c"}, {"i", filterInProgress, "i"}} {
 		t.Run(tc.key, func(t *testing.T) {
 			m := navigationModel(issues)
 			m, tick := filterKey(m, "f")
-			if tick == nil || !m.filterArmed || !strings.Contains(m.View(), "FILTER · a all · b blocked · c closed · i in_progress") || m.focusRootID != "" || m.watchTickPending {
+			if tick == nil || !m.filterArmed || !strings.Contains(m.View(), "FILTER · a all · o open · b blocked · c closed · i in_progress") || m.focusRootID != "" || m.watchTickPending {
 				t.Fatal("f did not arm visible filter choices independently of focus/watch")
 			}
 			m, cmd := filterKey(m, tc.key)
 			if cmd != nil || m.filterArmed || m.filter != tc.want || m.selectedID() != tc.id || m.focusRootID != "" || m.watchTickPending || len(m.issues) != len(issues) {
 				t.Fatalf("choice %q failed to project while preserving source/watch: filter=%v selected=%q", tc.key, m.filter, m.selectedID())
+			}
+			if tc.key == "o" {
+				assertFilterIDs(t, m.scopeRows, "a", "e")
 			}
 		})
 	}
@@ -172,6 +175,23 @@ func TestRealBDFilterChordProgram(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if output, err := exec.CommandContext(ctx, "bd", "-C", dir, "--sandbox", "create", "--type", "feature", "--title", "bdv open feature filter smoke", "--json").CombinedOutput(); err != nil {
+		t.Fatalf("create open feature: %v: %s", err, output)
+	}
+	allIssues, err := client.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	featureID := ""
+	for _, issue := range allIssues {
+		if issue.Title == "bdv open feature filter smoke" {
+			featureID = issue.ID
+			break
+		}
+	}
+	if featureID == "" {
+		t.Fatal("created open feature not returned by bd")
+	}
 	input, writer := io.Pipe()
 	defer input.Close()
 	defer writer.Close()
@@ -205,10 +225,18 @@ func TestRealBDFilterChordProgram(t *testing.T) {
 	if m.selectedID() != id {
 		t.Fatalf("new issue %q not selectable", id)
 	}
+	if m.rowContains(featureID) {
+		t.Fatal("default open-task filter included a feature")
+	}
 	m = send('f')
 	if !m.filterArmed || m.focusRootID != "" || !strings.Contains(m.View(), "FILTER · a all") {
 		t.Fatal("terminal f failed to arm filter")
 	}
+	m = send('o')
+	if m.filter != filterOpen || !m.rowContains(featureID) || !m.rowContains(id) || m.selectedID() != id {
+		t.Fatal("terminal fo did not show open feature and task while retaining selection")
+	}
+	m = send('f')
 	m = send('a')
 	if m.filter != filterAll || m.selectedID() != id || m.focusRootID != "" {
 		t.Fatalf("terminal fa failed: filter=%v selected=%q focus=%q", m.filter, m.selectedID(), m.focusRootID)
