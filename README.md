@@ -37,8 +37,9 @@ The left **Issues** panel includes all issues returned by `bd`, including closed
 | `gg` / `G` | Select first / last issue in the current tree or focused subtree. Press `g` twice. |
 | `d` / `u` | Scroll **Details** down / up by half a viewport, without moving the issue selection. |
 | `/` | Open incremental search prompt. |
-| `Enter` / `Esc` | Confirm / cancel **while in the search prompt** (see below). They have no normal-mode navigation effect. |
-| `n` / `N` | Move forward / backward through confirmed search matches, wrapping at the ends. |
+| `Enter` / `Esc` | Confirm / cancel **while in the search prompt**; in the creation form they leave a focused field or act on the unfocused form. |
+| `]` / `[` | Move forward / backward through confirmed search matches, wrapping at the ends. |
+| `n` | Open the issue creation form. |
 | `f` | Focus the selected issue and descendants; press again to return to the full tree. |
 | `@` | Select the selected issue's parent, if present. |
 | `e` | Open the selected issue's title/description in an external editor. |
@@ -47,9 +48,15 @@ The left **Issues** panel includes all issues returned by `bd`, including closed
 | `q` / `Ctrl+C` | Quit in normal mode. |
 | Mouse hover | Select a visible Issues row, if your terminal forwards mouse-motion events; hovering Details does nothing. |
 
-Search matches *literal* substrings of issue **IDs or titles**; it is not a regular expression, does not search descriptions, and never filters the hierarchy. Typing in `/` previews the next match at/after your original selection (wrapping to the first), highlights matching text and shows a match count. A query with any uppercase letter is case-sensitive; an all-lowercase query matches without regard to case. `Enter` confirms the query; `Esc` cancels the prompt and restores the original selection, Issues scroll and Details scroll without replacing the previous confirmed query. Backspace removes a character. A query with no matches leaves the selected issue in place and displays `No matches`. `n`/`N` search the current scope only; if no query was confirmed, the footer prompts you to search.
+Search matches *literal* substrings of issue **IDs or titles**; it is not a regular expression, does not search descriptions, and never filters the hierarchy. Typing in `/` previews the next match at/after your original selection (wrapping to the first), highlights matching text and shows a match count. A query with any uppercase letter is case-sensitive; an all-lowercase query matches without regard to case. `Enter` confirms the query; `Esc` cancels the prompt and restores the original selection, Issues scroll and Details scroll without replacing the previous confirmed query. Backspace removes a character. A query with no matches leaves the selected issue in place and displays `No matches`. `]`/`[` search the current scope only; if no query was confirmed, they do nothing.
 
 Focus (`f`) makes the chosen issue the root of the visible subtree. The Issues heading shows `FOCUS <issue ID>` with `watch on`, `watch updating`, `watch error`, or `watch paused`. While focused, bdv automatically polls `bd` about once per second: external changes to issues and hierarchy appear without pressing `r`. A failed refresh leaves the last successfully loaded **issue list** in place, displays the error, and retries; `r` forces a reload. The Details panel may temporarily show an unavailable message after a failed reload. If the focused issue disappears, focus exits to the full tree. `@` within the subtree selects a visible parent; at the focused root, `@` exits focus and selects its parent **if that parent is in the loaded project**. If there is no parent or it is missing, the footer explains why nothing changed. Outside focus, no automatic watch runs: press `r` to refresh.
+
+### Issue creation form
+
+Press `n` in normal mode to open the task creation form. The eight unique field hints are `I` ID, `T` title, `D` Markdown description, `P` priority, `S` status, `L` labels, `A` parent and `E` dependencies (blocking prerequisites). From the unfocused form, type a hint to edit its field; letters typed while editing are text, not commands. Left/Right, Home/End, Backspace and Delete edit text. `Enter` or `Esc` leaves a focused field. In the description, `Ctrl+O` inserts a newline while `Enter` still leaves the field. From the unfocused form, `Esc` cancels; `Enter` validates all fields and displays errors or a validated request. **Creation is not yet submitted** by this form.
+
+Title is required; ID, priority and other fields are optional. Priority accepts `0`–`4`, status accepts `open`, `in_progress`, `blocked`, `deferred` or `closed`, and labels/dependencies are comma-separated. Parent and dependency IDs cannot contain whitespace, commas or colons. Blank priority leaves the bd default in place.
 
 ### Metadata flyover
 

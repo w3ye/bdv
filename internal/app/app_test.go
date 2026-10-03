@@ -436,17 +436,17 @@ func TestFocusSubtreeSelectionSearchAndParent(t *testing.T) {
 		t.Fatalf("search preview escaped focus: %s", m.View())
 	}
 	m = searchKey(m, tea.KeyMsg{Type: tea.KeyEnter})
-	m = navigate(m, "n")
+	m = navigate(m, "]")
 	if m.selectedID() != "e" {
-		t.Fatalf("n skipped descendant: %s", m.selectedID())
+		t.Fatalf("] skipped descendant: %s", m.selectedID())
 	}
-	m = navigate(m, "n")
+	m = navigate(m, "]")
 	if m.selectedID() != "d" || !strings.Contains(m.View(), "Search wrapped") {
-		t.Fatalf("n escaped focused matches: %s", m.View())
+		t.Fatalf("] escaped focused matches: %s", m.View())
 	}
-	m = navigate(m, "N")
+	m = navigate(m, "[")
 	if m.selectedID() != "e" {
-		t.Fatalf("N escaped focused matches: %s", m.selectedID())
+		t.Fatalf("[ escaped focused matches: %s", m.selectedID())
 	}
 	m = navigate(m, "@")
 	if m.focusRootID != "b" || m.selectedID() != "d" {
@@ -1087,15 +1087,15 @@ func TestSearchPromptPreviewCommitAndCancel(t *testing.T) {
 		t.Fatalf("prompt did not expose match count: %s", m.View())
 	}
 	m = searchKey(m, tea.KeyMsg{Type: tea.KeyEnter})
-	m = navigate(m, "n")
+	m = navigate(m, "]")
 	if m.selectedID() != "d" {
 		t.Fatalf("next match = %s", m.selectedID())
 	}
-	m = navigate(m, "n")
+	m = navigate(m, "]")
 	if m.selectedID() != "b" || !strings.Contains(m.View(), "Search wrapped to top") {
 		t.Fatalf("next match did not wrap: %s", m.View())
 	}
-	m = navigate(m, "N")
+	m = navigate(m, "[")
 	if m.selectedID() != "d" || !strings.Contains(m.View(), "Search wrapped to bottom") {
 		t.Fatalf("previous match did not wrap: %s", m.View())
 	}
@@ -1105,7 +1105,7 @@ func TestSearchPromptPreviewCommitAndCancel(t *testing.T) {
 	if m.searchQuery != "alpha" || m.selectedID() != "d" {
 		t.Fatalf("cancel discarded confirmed query or origin: %+v", m)
 	}
-	m = navigate(m, "n")
+	m = navigate(m, "]")
 	if m.selectedID() != "b" {
 		t.Fatalf("cancel broke confirmed match navigation: %s", m.selectedID())
 	}
@@ -1136,7 +1136,7 @@ func TestSearchSmartCaseLiteralScopedAndBoundaries(t *testing.T) {
 	if matches := m.searchMatches("[A]*"); len(matches) != 0 {
 		t.Fatalf("search escaped active scope: %v", matches)
 	}
-	m = navigate(m, "n")
+	m = navigate(m, "]")
 	if !strings.Contains(m.View(), "No confirmed search query") {
 		t.Fatalf("empty query feedback missing: %s", m.View())
 	}
@@ -1147,7 +1147,7 @@ func TestSearchSmartCaseLiteralScopedAndBoundaries(t *testing.T) {
 		t.Fatalf("no-match preview changed selection or hid feedback: %s", m.View())
 	}
 	m = searchKey(m, tea.KeyMsg{Type: tea.KeyEnter})
-	m = navigate(m, "N")
+	m = navigate(m, "[")
 	if m.selectedID() != "id-1" || !strings.Contains(m.View(), "No matches for /[Z") {
 		t.Fatalf("no-match navigation changed selection: %s", m.View())
 	}

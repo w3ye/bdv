@@ -107,6 +107,8 @@ type model struct {
 	metadataPending     bool
 	metadataGeneration  uint64
 	metadataCancel      context.CancelFunc
+	creationOpen        bool
+	creation            creationForm
 	detailsCache        *detailRenderCache
 	feedback            string
 	searching           bool
@@ -215,6 +217,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		if m.editing {
 			return m, nil
 		}
+		if m.creationOpen {
+			if m.creation.update(msg) {
+				m.creationOpen = false
+			}
+			return m, nil
+		}
 		if m.metadataOpen {
 			switch key {
 			case "m", "esc":
@@ -257,6 +265,11 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		m.pendingG = key == "g"
 		switch key {
+		case "n":
+			m.creationOpen = true
+			m.creation = newCreationForm()
+			m.pendingG = false
+			return m, nil
 		case "e":
 			return m.openEditor()
 		case "d":
@@ -275,9 +288,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		case "@":
 			m.jumpToParent()
 			return m, m.scheduleWatch()
-		case "n":
+		case "]":
 			m.nextMatch(1)
-		case "N":
+		case "[":
 			m.nextMatch(-1)
 		case "r":
 			if !m.watchPaused {
@@ -318,7 +331,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.resumeWatch()
 	case tea.MouseMsg:
-		if m.editing || m.searching || m.metadataOpen {
+		if m.editing || m.searching || m.metadataOpen || m.creationOpen {
 			return m, nil
 		}
 		if msg.Action == tea.MouseActionMotion && !m.loading && (m.err == nil || m.hasLoaded) {
@@ -815,6 +828,9 @@ func (m *model) jumpToParent() {
 func (m model) View() string {
 	if m.quitting {
 		return ""
+	}
+	if m.creationOpen {
+		return m.renderCreation()
 	}
 	view := m.renderPanels()
 	if m.metadataOpen {
