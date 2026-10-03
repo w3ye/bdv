@@ -227,6 +227,28 @@ Show also returned a string `revision` (for this task,
 `"-3843578893762861993"`). Treat it as opaque, not an integer timestamp or a
 supported title/body concurrency guard.
 
+### Metadata flyover presentation
+
+`internal/app/metadata.go` exposes `metadataLines(selected, all, shown)` as a
+pure line builder. `all` is the complete issue set (not the visible focused
+subtree); `shown` is an optional matching `bd Show` issue. The selected list
+row supplies metadata when Show omits a field; a populated Show field wins.
+Related IDs resolve title/status from the complete list, then Show's related
+stub if a full row is unavailable or incomplete. Missing references still
+display their IDs, and missing title/status display `Not available`.
+
+`Parent` uses the explicit `parent` field, falling back only to an outgoing
+`parent-child` edge; it never uses a `blocks` edge or an ID prefix. `Depends
+on` uses outgoing `blocks` edges (`issue_id` is selected), while `Blocks` uses
+incoming `blocks` edges (`depends_on_id` is selected), including reverse edges
+from the complete list and Show dependents. Unknown edge types are ignored for
+these headings. Empty relations show `None`. Missing labels show `Not
+available`, an explicitly empty labels array shows `None`; missing creator
+and timestamps show `Not available`. Created, Started, and Updated come only
+from the respective issue fields and retain their RFC3339 timezone and
+fractional seconds. In particular, absent `started_at` is never inferred
+from `updated_at` or the issue status.
+
 ## Timestamps and missing values
 
 This task's actual list and top-level show audit fields were:
