@@ -15,6 +15,7 @@ type treeRow struct {
 	Depth           int
 	AncestorHasNext []bool
 	IsLast          bool
+	HasChildren     bool
 }
 
 // buildTree uses only the explicit parent field, never blocking dependencies.
@@ -100,6 +101,7 @@ func buildTree(issues []beads.Issue) []treeRow {
 		rows = append(rows, treeRow{
 			Issue: issues[item.index], Depth: len(item.ancestors),
 			AncestorHasNext: item.ancestors, IsLast: item.last,
+			HasChildren: len(children[item.index]) != 0,
 		})
 		childNodes := children[item.index]
 		for i := len(childNodes) - 1; i >= 0; i-- {

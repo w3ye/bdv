@@ -29,6 +29,8 @@ Use a UTF-8 interactive terminal with color and an installed **Nerd Font** selec
 
 The left **Issues** panel includes all issues returned by `bd`, including closed issues and normally hidden gates, infrastructure issues and templates. It does not filter by label. Parents and descendants are arranged from explicit parent relationships (not issue-ID prefixes or blocking dependencies), with IDs in alphabetical order among siblings. Tree guides show nesting; missing parents leave an issue at the root. Each row has a status glyph and priority (`P?` means unavailable). The **title** is colored by type: epic purple, feature green, chore orange, bug red, task/unknown gray. The selected row is highlighted. The right **Details** panel shows type, raw status, priority and a rendered Markdown description; `No description provided.` means none was supplied. Resizing can rewrap the text and clamp its scroll position.
 
+Parent rows show `▾` when expanded and `▸` when collapsed; leaves show no branch marker. Collapsing hides only descendants, not the selected parent or any issues in `bd`. Press `z` again to expand; nested collapsed branches retain their own state. Collapse state is independent for the full tree and each focused root. A leaf does nothing and shows a short footer message.
+
 ### Normal-mode controls
 
 | Key / action | Behavior |
@@ -43,13 +45,14 @@ The left **Issues** panel includes all issues returned by `bd`, including closed
 | `n` | Open the issue creation form. |
 | `c` then `c` / `o` / `i` / `b` | Within one second, set the selected issue to closed / open / in_progress / blocked. |
 | `f` | Focus the selected issue and descendants; press again to return to the full tree. |
+| `z` | Collapse / expand the parent under a valid Issues mouse hover, otherwise the selected parent; keep that parent selected and visible. |
 | `@` | Select the selected issue's parent, if present. |
 | `e` | Open the selected issue's title/description in an external editor. |
 | `l` | Edit the selected issue's labels in a modal, single-line input. |
 | `m` | Open the selected issue's metadata flyover. |
 | `r` | Reload issues or retry a failed load. |
 | `q` / `Ctrl+C` | Quit in normal mode. |
-| Mouse hover | Select a visible Issues row, if your terminal forwards mouse-motion events; hovering Details does nothing. |
+| Mouse hover | Select a visible Issues row and target it for `z`, if your terminal forwards mouse-motion events. Leaving the Issues rows (including borders, blank rows, footer or Details) clears the target; keyboard navigation, refresh and resize also clear it. |
 
 Search matches *literal* substrings of issue **IDs or titles**; it is not a regular expression, does not search descriptions, and never filters the hierarchy. Typing in `/` previews the next match at/after your original selection (wrapping to the first), highlights matching text and shows a match count. A query with any uppercase letter is case-sensitive; an all-lowercase query matches without regard to case. `Enter` confirms the query; `Esc` cancels the prompt and restores the original selection, Issues scroll and Details scroll without replacing the previous confirmed query. Backspace removes a character. A query with no matches leaves the selected issue in place and displays `No matches`. `]`/`[` search the current scope only; if no query was confirmed, they do nothing.
 

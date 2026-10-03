@@ -129,6 +129,7 @@ type model struct {
 	focusReturnScroll   int
 	focusReturnTopID    string
 	selected            int
+	hoveredID           string
 	scroll              int
 	detailsScroll       int
 	metadataOpen        bool
@@ -284,6 +285,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	switch msg := msg.(type) {
 	case tea.KeyMsg:
 		key := msg.String()
+		if key != "z" {
+			m.hoveredID = ""
+		}
 		if key == "ctrl+c" {
 			m.quitting = true
 			m.invalidateWatch()
@@ -434,6 +438,28 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.scrollDetails(-1)
 		case "j":
 			m.selectRow(m.selected + 1)
+		case "z":
+			id := m.hoveredID
+			row := -1
+			for i := range m.rows {
+				if m.rows[i].Issue.ID == id && id != "" {
+					row = i
+					break
+				}
+			}
+			if row < 0 {
+				id = m.selectedID()
+				row = m.selected
+			}
+			if id == "" {
+				m.feedback = "No issue selected to collapse."
+			} else if !m.canCollapse(id) {
+				m.feedback = "Issue " + printable(id) + " has no children to collapse."
+			} else {
+				m.selectRow(row)
+				m.toggleCollapse()
+				m.feedback = ""
+			}
 		case "k":
 			m.selectRow(m.selected - 1)
 		case "G":
@@ -585,6 +611,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, m.resumeWatch()
 	case tea.MouseMsg:
+		if msg.Action == tea.MouseActionMotion {
+			m.hoveredID = ""
+		}
 		if m.editing || m.searching || m.metadataOpen || m.creationOpen || m.labelsOpen || m.deleteOpen {
 			return m, nil
 		}
@@ -592,16 +621,20 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.cancelStatusChord()
 			return m, nil
 		}
-		if msg.Action == tea.MouseActionMotion && !m.loading && (m.err == nil || m.hasLoaded) {
-			x, y, width, height := m.issueViewport()
-			if msg.X >= x && msg.X < x+width && msg.Y >= y && msg.Y < y+height {
-				row := m.visibleIssueStart() + msg.Y - y
-				if row < len(m.rows) {
-					m.selectRow(row)
+		if msg.Action == tea.MouseActionMotion {
+			if !m.loading && (m.err == nil || m.hasLoaded) {
+				x, y, width, height := m.issueViewport()
+				if msg.X >= x && msg.X < x+width && msg.Y >= y && msg.Y < y+height {
+					row := m.visibleIssueStart() + msg.Y - y
+					if row < len(m.rows) {
+						m.hoveredID = m.rows[row].Issue.ID
+						m.selectRow(row)
+					}
 				}
 			}
 		}
 	case tea.WindowSizeMsg:
+		m.hoveredID = ""
 		m.width, m.height = max(1, msg.Width), max(1, msg.Height)
 		m.ensureSelectedVisible()
 		m.clampDetailsScroll()
@@ -852,6 +885,7 @@ func (m *model) finishEdit(err error) {
 // reconcileIssues rebuilds the current scope from a fresh successful issue
 // set, preserving selection and viewport by issue ID rather than row index.
 func (m *model) reconcileIssues(issues []beads.Issue) {
+	m.hoveredID = ""
 	selectedID, detailsScroll := m.selectedID(), m.detailsScroll
 	topID := ""
 	if start := m.visibleIssueStart(); start < len(m.rows) {
@@ -877,6 +911,7 @@ func (m *model) reconcileIssues(issues []beads.Issue) {
 // rebuildRows retains the complete parent tree, then projects only the active
 // scope. A deleted focus root restores the full tree.
 func (m *model) rebuildRows() {
+	m.hoveredID = ""
 	m.fullRows = buildTree(m.issues)
 	if m.collapsed != nil {
 		surviving := make(map[string]bool, len(m.fullRows))
@@ -948,6 +983,7 @@ func (m *model) toggleCollapse() {
 	} else {
 		m.collapsed[m.focusRootID][id] = true
 	}
+	m.hoveredID = ""
 	m.rows = projectTree(m.scopeRows, m.collapsed[m.focusRootID])
 	m.ensureSelectedVisible()
 }

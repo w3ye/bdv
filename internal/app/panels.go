@@ -137,7 +137,7 @@ func (m model) renderPanels() string {
 	}
 	footerHeight := max(1, m.height) - issues.height
 	if footerHeight > 0 {
-		footer := "NORMAL · j/k issues · d/u details · D delete · c status · m metadata · l labels · e edit · n create · / search · ]/[ matches · gg/G first/last · f focus · @ parent · r reload · q quit"
+		footer := "NORMAL · j/k issues · z branch (hover/selected) · d/u details · D delete · c status · m metadata · l labels · e edit · n create · / search · ]/[ matches · gg/G first/last · f focus · @ parent · r reload · q quit"
 		if m.editError != "" {
 			footer = printable(m.editError)
 		} else if m.searching {
@@ -306,7 +306,17 @@ func (m model) issueLines(height, width int) []string {
 		if i == m.selected {
 			prefix = "▸ "
 		}
-		prefix += branch(row) + statusIcon(row.Issue.Status) + " " + priority(row.Issue) + " "
+		prefix += branch(row)
+		if row.HasChildren {
+			if m.collapsed[m.focusRootID][row.Issue.ID] {
+				prefix += "▸ "
+			} else {
+				prefix += "▾ "
+			}
+		} else {
+			prefix += "  "
+		}
+		prefix += statusIcon(row.Issue.Status) + " " + priority(row.Issue) + " "
 		titleWidth := max(0, width-lipgloss.Width(prefix)-lipgloss.Width(id)-1)
 		title := ansi.Truncate(printable(row.Issue.Title), titleWidth, "…")
 		color, ok := typeColors[row.Issue.IssueType]
