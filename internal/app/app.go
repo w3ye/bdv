@@ -99,11 +99,11 @@ type labelsSavedMsg struct {
 }
 
 // issueFilter describes the active projection of the complete bd issue list.
-// The zero value deliberately starts with open tasks.
+// The zero value deliberately starts with the complete trees of open roots.
 type issueFilter uint8
 
 const (
-	filterOpenTasks issueFilter = iota
+	filterOpenTrees issueFilter = iota
 	filterAll
 	filterOpen
 	filterBlocked
@@ -124,14 +124,15 @@ func (f issueFilter) name() string {
 	case filterInProgress:
 		return "in_progress"
 	default:
-		return "open tasks"
+		return "open trees"
 	}
 }
 
+// matches reports individual raw-status membership for the explicit status
+// projections. filterOpenTrees is tree-scoped instead (see openTreeScope),
+// so callers must not route it through here.
 func (f issueFilter) matches(issue beads.Issue) bool {
 	switch f {
-	case filterAll:
-		return true
 	case filterOpen:
 		return issue.Status == "open"
 	case filterBlocked:
@@ -141,8 +142,18 @@ func (f issueFilter) matches(issue beads.Issue) bool {
 	case filterInProgress:
 		return issue.Status == "in_progress"
 	default:
-		return issue.IssueType == "task" && issue.Status == "open"
+		return true
 	}
+}
+
+// filterAdmits reports whether the active filter includes the issue in the
+// unfocused projection. Tree eligibility always comes from the complete
+// tree, so focus cannot admit a descendant of a non-open global root.
+func (m *model) filterAdmits(issue beads.Issue) bool {
+	if m.filter == filterOpenTrees {
+		return openTreeMembership(m.fullRows)[issue.ID]
+	}
+	return m.filter.matches(issue)
 }
 
 type model struct {
@@ -1065,7 +1076,13 @@ func (m *model) rebuildRows() {
 		}
 	}
 	m.scopeRows = source
-	if m.filter != filterAll {
+	switch m.filter {
+	case filterAll:
+	case filterOpenTrees:
+		// Eligibility comes from the complete tree, before focus narrows the
+		// source: focusing an open descendant cannot rescue a non-open root.
+		m.scopeRows = openTreeScope(m.fullRows, source)
+	default:
 		m.scopeRows = filterTree(source, m.filter.matches)
 	}
 	m.rows = projectTree(m.scopeRows, m.collapsed[m.focusRootID])
@@ -1524,7 +1541,7 @@ func (m *model) jumpToParent() {
 		if m.issues[i].ID != parent {
 			continue
 		}
-		hidden := m.filter != filterAll && !m.filter.matches(m.issues[i])
+		hidden := m.filter != filterAll && !m.filterAdmits(m.issues[i])
 		if hidden {
 			m.setFilter(filterAll)
 		}

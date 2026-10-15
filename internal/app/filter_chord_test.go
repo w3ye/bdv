@@ -74,19 +74,19 @@ func TestFilterChordChoicesSelectionAndWatch(t *testing.T) {
 func TestFilterChordCancellationDeadlineAndGeneration(t *testing.T) {
 	for _, key := range []string{"esc", "x", "w", "q", "f"} {
 		m := navigationModel([]beads.Issue{{ID: "a", IssueType: "task", Status: "open"}})
-		m.setFilter(filterOpenTasks)
+		m.setFilter(filterOpenTrees)
 		m, _ = filterKey(m, "f")
 		m, cmd := filterKey(m, key)
-		if cmd != nil || m.filterArmed || m.filter != filterOpenTasks || m.focusRootID != "" || m.quitting {
+		if cmd != nil || m.filterArmed || m.filter != filterOpenTrees || m.focusRootID != "" || m.quitting {
 			t.Fatalf("%q escaped filter chord: cmd=%v armed=%t filter=%v focus=%q quitting=%t", key, cmd, m.filterArmed, m.filter, m.focusRootID, m.quitting)
 		}
 	}
 	m := navigationModel([]beads.Issue{{ID: "a", IssueType: "task", Status: "open"}})
-	m.setFilter(filterOpenTasks)
+	m.setFilter(filterOpenTrees)
 	m, _ = filterKey(m, "f")
 	m.filterDeadline = time.Now().Add(-time.Millisecond)
 	m, _ = filterKey(m, "a")
-	if m.filter != filterOpenTasks || m.filterArmed {
+	if m.filter != filterOpenTrees || m.filterArmed {
 		t.Fatal("choice past deadline changed filter")
 	}
 	m, _ = filterKey(m, "f")
@@ -100,7 +100,7 @@ func TestFilterChordCancellationDeadlineAndGeneration(t *testing.T) {
 	}
 	next, _ = m.Update(filterTickMsg{generation: m.filterGeneration})
 	m = next.(model)
-	if m.filterArmed || m.filter != filterOpenTasks {
+	if m.filterArmed || m.filter != filterOpenTrees {
 		t.Fatal("current timer failed to cancel chord")
 	}
 	m, tick := filterKey(m, "f")
@@ -120,7 +120,7 @@ func TestFilterChordCancellationDeadlineAndGeneration(t *testing.T) {
 func TestFilterChordModalIsolation(t *testing.T) {
 	for _, mode := range []string{"search", "creation", "labels", "metadata", "delete", "editing"} {
 		m := navigationModel([]beads.Issue{{ID: "a", IssueType: "task", Status: "open"}})
-		m.setFilter(filterOpenTasks)
+		m.setFilter(filterOpenTrees)
 		switch mode {
 		case "search":
 			m.searching = true
@@ -138,7 +138,7 @@ func TestFilterChordModalIsolation(t *testing.T) {
 		}
 		m, _ = filterKey(m, "f")
 		m, _ = filterKey(m, "a")
-		if m.filterArmed || m.filter != filterOpenTasks || m.focusRootID != "" {
+		if m.filterArmed || m.filter != filterOpenTrees || m.focusRootID != "" {
 			t.Fatalf("filter chord leaked through %s: armed=%t filter=%v focus=%q", mode, m.filterArmed, m.filter, m.focusRootID)
 		}
 	}
@@ -225,8 +225,8 @@ func TestRealBDFilterChordProgram(t *testing.T) {
 	if m.selectedID() != id {
 		t.Fatalf("new issue %q not selectable", id)
 	}
-	if m.rowContains(featureID) {
-		t.Fatal("default open-task filter included a feature")
+	if !m.rowContains(featureID) || !m.rowContains(id) {
+		t.Fatal("default open-trees view excluded an open standalone root")
 	}
 	m = send('f')
 	if !m.filterArmed || m.focusRootID != "" || !strings.Contains(m.View(), "FILTER · a all") {

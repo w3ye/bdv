@@ -183,6 +183,33 @@ func filterTree(source []treeRow, match func(beads.Issue) bool) []treeRow {
 	return buildTreeWithParents(issues, parents)
 }
 
+// openTreeMembership marks every issue whose depth-zero root has raw status
+// open. Each qualifying root's contiguous descendant range is eligible at
+// every depth, whatever its own status; other trees contribute nothing.
+// Roots already follow buildTree normalization for missing parents and
+// cycles, so ancestry never comes from ID prefixes or dependencies.
+func openTreeMembership(source []treeRow) map[string]bool {
+	eligible := make(map[string]bool, len(source))
+	open := false
+	for _, row := range source {
+		if row.Depth == 0 {
+			open = row.Issue.Status == "open"
+		}
+		if open {
+			eligible[row.Issue.ID] = true
+		}
+	}
+	return eligible
+}
+
+// openTreeScope intersects the open-rooted trees of the complete tree with
+// the (possibly focused) source, rebuilding valid guides for the surviving
+// roots. Issue values keep their raw Parent and the complete source data.
+func openTreeScope(full, source []treeRow) []treeRow {
+	eligible := openTreeMembership(full)
+	return filterTree(source, func(issue beads.Issue) bool { return eligible[issue.ID] })
+}
+
 // projectTree retains the original preorder and guides while omitting only
 // descendants of collapsed branches. A leaf cannot hide anything, even if
 // its ID remains in the collapsed set after a reparenting.

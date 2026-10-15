@@ -154,6 +154,33 @@ func TestRefreshReorderKeepsSelection(t *testing.T) {
 	}
 }
 
+// Missing parents and deterministic cycle cuts decide root status before
+// eligibility: an open normalized root keeps its whole tree, a non-open one
+// loses every descendant, including open ones.
+func TestOpenTreeScopeMissingParentsAndCycles(t *testing.T) {
+	issues := []beads.Issue{
+		{ID: "orphan-open", Parent: "absent", Status: "open"},
+		{ID: "orphan-kid", Parent: "orphan-open", Status: "closed"},
+		{ID: "orphan-shut", Parent: "gone", Status: "closed"},
+		{ID: "orphan-shut-kid", Parent: "orphan-shut", Status: "open"},
+		{ID: "cyc-a", Parent: "cyc-b", Status: "open"},
+		{ID: "cyc-b", Parent: "cyc-a", Status: "closed"},
+		{ID: "shut-cyc-a", Parent: "shut-cyc-b", Status: "closed"},
+		{ID: "shut-cyc-b", Parent: "shut-cyc-a", Status: "open"},
+	}
+	full := buildTree(issues)
+	got := openTreeScope(full, full)
+	assertTreeShape(t, got, []treeShape{
+		{"cyc-a", 0, nil, false},
+		{"cyc-b", 1, []bool{true}, true},
+		{"orphan-open", 0, nil, true},
+		{"orphan-kid", 1, []bool{false}, true},
+	})
+	if got[3].Issue.Parent != "orphan-open" || len(got) != 4 {
+		t.Fatal("projection changed raw parents or dropped eligible rows")
+	}
+}
+
 type treeShape struct {
 	id        string
 	depth     int

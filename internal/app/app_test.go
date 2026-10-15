@@ -690,7 +690,7 @@ func TestWatchReprojectsEveryFilterInFullAndFocusedViews(t *testing.T) {
 		filter issueFilter
 		want   []string
 	}{
-		{filterOpenTasks, []string{"b"}},
+		{filterOpenTrees, []string{"root", "a", "b", "c", "d", "new"}},
 		{filterAll, []string{"root", "a", "b", "c", "d", "new"}},
 		{filterBlocked, []string{"c"}},
 		{filterClosed, []string{"a", "d"}},

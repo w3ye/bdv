@@ -19,7 +19,7 @@ func filterChordChoice(key string) (issueFilter, bool) {
 	case "in_progress":
 		return filterInProgress, true
 	default:
-		return filterOpenTasks, false
+		return filterOpenTrees, false
 	}
 }
 
