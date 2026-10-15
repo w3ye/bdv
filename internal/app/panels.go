@@ -116,7 +116,7 @@ func (m model) renderPanels() string {
 		case m.watchPaused:
 			watch = "watch paused"
 		case m.loadPending:
-			watch = "watch updating"
+			watch = "watch on"
 		case m.err != nil:
 			watch = "watch error"
 		default:

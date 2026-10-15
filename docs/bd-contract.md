@@ -20,7 +20,7 @@ show have different relationship schemas; do not decode them as one wire type.
 - In normal mode `f` focuses the selected issue and every descendant in its
   explicit parent tree; pressing `f` again restores the full tree while
   retaining the current selection and viewport when possible. The Issues
-  heading shows `FOCUS <root ID> · watch on` while focused, `watch updating`
+  heading shows `FOCUS <root ID> · watch on` while focused, keeping `watch on`
   during an asynchronous refresh, `watch error` after a failed refresh, or
   `watch paused` while an external editor owns the terminal. Focus polls the
   full supported `bd` issue list once per second; only one load can be in

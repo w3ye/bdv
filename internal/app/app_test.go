@@ -626,7 +626,7 @@ func TestWatchReconcilesChangesAndRetriesWithoutLosingData(t *testing.T) {
 	}
 	m.loader = loaderFunc(func(context.Context) ([]beads.Issue, error) { return changed, nil })
 	m, load := nextWatchLoad(t, m)
-	if !strings.Contains(m.View(), "watch updating") || m.selectedID() != "b" {
+	if !strings.Contains(m.View(), "watch on") || m.selectedID() != "b" {
 		t.Fatalf("poll blocked navigation or cleared good data: %s", m.View())
 	}
 	updated, _ := m.Update(load())
@@ -990,8 +990,8 @@ func TestWatchIndicatorFailureRecoveryOutsideFocus(t *testing.T) {
 	m := navigationModel([]beads.Issue{{ID: "a", IssueType: "task", Status: "open"}})
 	m = navigate(m, "W")
 	m, _ = nextWatchLoad(t, m)
-	if !strings.Contains(m.View(), "watch updating") || m.focusRootID != "" {
-		t.Fatalf("in-flight full-view watch not shown: %s", m.View())
+	if !strings.Contains(m.View(), "watch on") || m.focusRootID != "" {
+		t.Fatalf("watch label not stable during in-flight load: %s", m.View())
 	}
 	updated, _ := m.Update(loadedMsg{err: errors.New("bd offline"), generation: m.watchGeneration})
 	m = updated.(model)
@@ -999,8 +999,8 @@ func TestWatchIndicatorFailureRecoveryOutsideFocus(t *testing.T) {
 		t.Fatalf("failed watch lost heading, error, or last good issue: %s", m.View())
 	}
 	m, _ = nextWatchLoad(t, m)
-	if !strings.Contains(m.View(), "watch updating") || !strings.Contains(m.View(), "bd offline") {
-		t.Fatalf("retry concealed last error or in-progress state: %s", m.View())
+	if !strings.Contains(m.View(), "watch on") || !strings.Contains(m.View(), "bd offline") {
+		t.Fatalf("retry lost last error detail: %s", m.View())
 	}
 	updated, _ = m.Update(loadedMsg{issues: []beads.Issue{{ID: "a", IssueType: "task", Status: "open"}}, generation: m.watchGeneration})
 	m = updated.(model)
