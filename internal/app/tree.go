@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"slices"
 	"sort"
 
@@ -19,16 +20,48 @@ type treeRow struct {
 }
 
 // buildTree uses only the explicit parent field, never blocking dependencies.
-// Siblings (including roots) are ordered by ID, independently of load order.
-// A missing parent makes an issue a root; for each cycle, the smallest-ID
-// member becomes a root by dropping just its cyclic parent edge.
+// Siblings (including roots) follow compareSiblings, independently of load
+// order. A missing parent makes an issue a root; for each cycle, the
+// smallest-ID member becomes a root by dropping just its cyclic parent edge.
 func buildTree(issues []beads.Issue) []treeRow {
 	return buildTreeWithParents(issues, nil)
+}
+
+// compareSiblings orders visible siblings by priority ascending (missing
+// priority after every known priority), then creation instant descending
+// (missing time after every known time; equal instants tie across zones),
+// then ID ascending so remaining ties stay deterministic.
+func compareSiblings(a, b beads.Issue) int {
+	if (a.Priority == nil) != (b.Priority == nil) {
+		if a.Priority == nil {
+			return 1
+		}
+		return -1
+	}
+	if a.Priority != nil && b.Priority != nil {
+		if c := cmp.Compare(*a.Priority, *b.Priority); c != 0 {
+			return c
+		}
+	}
+	if (a.CreatedAt == nil) != (b.CreatedAt == nil) {
+		if a.CreatedAt == nil {
+			return 1
+		}
+		return -1
+	}
+	if a.CreatedAt != nil && b.CreatedAt != nil {
+		if c := b.CreatedAt.Compare(*a.CreatedAt); c != 0 {
+			return c
+		}
+	}
+	return cmp.Compare(a.ID, b.ID)
 }
 
 // buildTreeWithParents changes only the visible edges. The Issue values keep
 // their original Parent, so details and @ always describe the real hierarchy.
 func buildTreeWithParents(issues []beads.Issue, visibleParents map[string]string) []treeRow {
+	// Cycle normalization walks parent chains in ID order so each cycle keeps
+	// its smallest-ID member as root regardless of priority or timestamps.
 	order := make([]int, len(issues))
 	for i := range order {
 		order[i] = i
@@ -93,6 +126,11 @@ func buildTreeWithParents(issues []beads.Issue, visibleParents map[string]string
 			parent := parents[i]
 			children[parent] = append(children[parent], i)
 		}
+	}
+	siblingOrder := func(i, j int) int { return compareSiblings(issues[i], issues[j]) }
+	slices.SortFunc(roots, siblingOrder)
+	for _, list := range children {
+		slices.SortFunc(list, siblingOrder)
 	}
 
 	type frame struct {

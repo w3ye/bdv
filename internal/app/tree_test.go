@@ -65,6 +65,95 @@ func TestBuildTreeCyclesKeepEveryIssueReachable(t *testing.T) {
 	assertTreeShape(t, buildTree(issues), want)
 }
 
+func priorityPtr(p int) *int { return &p }
+
+func createdTime(t *testing.T, value string) *time.Time {
+	t.Helper()
+	parsed, err := time.Parse(time.RFC3339, value)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &parsed
+}
+
+// Sibling ordering is priority ascending, then creation instant descending,
+// then ID ascending; missing values sort after known ones at each step.
+func TestBuildTreeSiblingOrderingPriorityThenCreation(t *testing.T) {
+	issues := []beads.Issue{
+		{ID: "no-priority"},
+		{ID: "p2-root", Priority: priorityPtr(2), CreatedAt: createdTime(t, "2025-01-01T00:00:00Z")},
+		{ID: "p2-child-low", Parent: "p2-root", Priority: priorityPtr(4)},
+		{ID: "p2-child-high", Parent: "p2-root", Priority: priorityPtr(1)},
+		{ID: "p0-no-date", Priority: priorityPtr(0)},
+		{ID: "p0-old", Priority: priorityPtr(0), CreatedAt: createdTime(t, "2024-01-01T00:00:00Z")},
+		{ID: "p0-new", Priority: priorityPtr(0), CreatedAt: createdTime(t, "2024-01-02T12:00:00+02:00")},
+		{ID: "p0-tie-b", Priority: priorityPtr(0), CreatedAt: createdTime(t, "2024-06-01T02:00:00+02:00")},
+		{ID: "p0-tie-a", Priority: priorityPtr(0), CreatedAt: createdTime(t, "2024-06-01T00:00:00Z")},
+	}
+	want := []treeShape{
+		{"p0-tie-a", 0, nil, false}, // equal instant across zones, ID tie-break
+		{"p0-tie-b", 0, nil, false},
+		{"p0-new", 0, nil, false}, // 2024-01-02T10:00:00Z
+		{"p0-old", 0, nil, false},
+		{"p0-no-date", 0, nil, false}, // missing date after known dates
+		{"p2-root", 0, nil, false},    // newer creation never outranks priority
+		{"p2-child-high", 1, []bool{true}, false},
+		{"p2-child-low", 1, []bool{true}, true},
+		{"no-priority", 0, nil, true}, // missing priority after known priorities
+	}
+	assertTreeShape(t, buildTree(issues), want)
+}
+
+// Promoted descendants join the same sibling ordering as roots and nested
+// siblings when a filter hides their parents.
+func TestFilterProjectionSiblingOrdering(t *testing.T) {
+	m := filteredModel([]beads.Issue{
+		{ID: "hidden-parent", IssueType: "epic", Status: "closed"},
+		{ID: "promoted-old", Parent: "hidden-parent", IssueType: "task", Status: "open",
+			Priority: priorityPtr(1), CreatedAt: createdTime(t, "2024-01-01T00:00:00Z")},
+		{ID: "promoted-new", Parent: "hidden-parent", IssueType: "task", Status: "open",
+			Priority: priorityPtr(1), CreatedAt: createdTime(t, "2024-02-01T00:00:00Z")},
+		{ID: "parent", IssueType: "epic", Status: "open"},
+		{ID: "child-low", Parent: "parent", IssueType: "task", Status: "open", Priority: priorityPtr(3)},
+		{ID: "child-high", Parent: "parent", IssueType: "task", Status: "open", Priority: priorityPtr(0)},
+	})
+	m.setFilter(filterOpen)
+	assertTreeShape(t, m.scopeRows, []treeShape{
+		{"promoted-new", 0, nil, false},
+		{"promoted-old", 0, nil, false},
+		{"parent", 0, nil, true}, // missing priority after known priorities
+		{"child-high", 1, []bool{false}, false},
+		{"child-low", 1, []bool{false}, true},
+	})
+	if m.scopeRows[0].Issue.Parent != "hidden-parent" {
+		t.Fatal("projection changed the real parent of a promoted issue")
+	}
+}
+
+// A refresh that reprioritizes issues reorders rows but keeps selection by
+// issue ID. Scroll anchoring is covered by
+// TestCollapsedRefreshReparentSelectionAndScroll.
+func TestRefreshReorderKeepsSelection(t *testing.T) {
+	m := navigationModel([]beads.Issue{
+		{ID: "a", Priority: priorityPtr(0)},
+		{ID: "b", Priority: priorityPtr(1)},
+		{ID: "c", Parent: "b", Priority: priorityPtr(2)},
+		{ID: "d", Priority: priorityPtr(3)},
+	})
+	m.height = 5
+	m.selectRow(3) // d, last before the refresh
+	m.reconcileIssues([]beads.Issue{
+		{ID: "a", Priority: priorityPtr(3)},
+		{ID: "b", Priority: priorityPtr(2)},
+		{ID: "c", Parent: "b", Priority: priorityPtr(1)},
+		{ID: "d", Priority: priorityPtr(0)},
+	})
+	assertFilterIDs(t, m.rows, "d", "b", "c", "a")
+	if m.selectedID() != "d" {
+		t.Fatalf("reorder lost selection by ID: selected=%q row=%d", m.selectedID(), m.selected)
+	}
+}
+
 type treeShape struct {
 	id        string
 	depth     int
