@@ -37,6 +37,8 @@ var normalBindings = []Binding{
 	{"z", "branch (hover/selected)", "Navigate", "branch"},
 	{"w", "focus on/off", "Navigate", "focus"},
 	{"@", "parent", "Navigate", "parent"},
+	{"p", "show parent", "Navigate", "show-parent"},
+	{"P", "reveal full tree", "Navigate", "reveal-tree"},
 	{"/", "search", "Find", "search"},
 	{"]", "next match", "Find", "next-match"},
 	{"[", "previous match", "Find", "previous-match"},

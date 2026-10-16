@@ -188,6 +188,43 @@ type treeShape struct {
 	last      bool
 }
 
+func TestRevealNormalizedTreeFromDescendant(t *testing.T) {
+	for _, tc := range []struct {
+		name, selected, root string
+		issues               []beads.Issue
+		want                 []treeShape
+	}{
+		{"cycle", "z", "a", []beads.Issue{
+			{ID: "z", Parent: "m", Status: "open"}, {ID: "m", Parent: "a", Status: "blocked"}, {ID: "a", Parent: "z", Status: "closed"},
+			{ID: "branch", Parent: "m", Status: "deferred", Priority: priorityPtr(0)}, {ID: "unrelated", Status: "open"},
+		}, []treeShape{{"a", 0, nil, true}, {"m", 1, []bool{false}, true}, {"branch", 2, []bool{false, false}, false}, {"z", 2, []bool{false, false}, true}}},
+		{"missing parent", "leaf", "orphan", []beads.Issue{
+			{ID: "orphan", Parent: "missing", Status: "closed"}, {ID: "leaf", Parent: "orphan", Status: "open"},
+			{ID: "orphan.1", Status: "open"}, {ID: "dependency", Status: "open", Dependencies: []beads.Edge{{DependsOnID: "orphan", Type: "blocks"}}},
+		}, []treeShape{{"orphan", 0, nil, true}, {"leaf", 1, []bool{false}, true}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := filteredModel(tc.issues)
+			m.setFilter(filterOpen)
+			if !m.selectScopedIssue(tc.selected) {
+				t.Fatal("fixture descendant unavailable")
+			}
+			m = navigate(m, "P")
+			assertTreeShape(t, m.rows, tc.want)
+			if m.selectedID() != tc.root || len(m.fullRows) != len(tc.issues) {
+				t.Fatal("reveal lost normalized root or source")
+			}
+			for _, row := range m.rows {
+				for _, issue := range tc.issues {
+					if row.Issue.ID == issue.ID && row.Issue.Parent != issue.Parent {
+						t.Fatal("reveal rewrote raw parent")
+					}
+				}
+			}
+		})
+	}
+}
+
 func assertTreeShape(t *testing.T, rows []treeRow, want []treeShape) {
 	t.Helper()
 	got := make([]treeShape, 0, len(rows))

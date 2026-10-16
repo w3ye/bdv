@@ -183,6 +183,35 @@ func filterTree(source []treeRow, match func(beads.Issue) bool) []treeRow {
 	return buildTreeWithParents(issues, parents)
 }
 
+// normalizedTree returns the depth-zero root and its contiguous preorder
+// range containing id. It uses buildTree's normalized edges, not raw parents.
+func normalizedTree(source []treeRow, id string) (string, []treeRow) {
+	root := 0
+	for i, row := range source {
+		if row.Depth == 0 {
+			root = i
+		}
+		if row.Issue.ID == id {
+			end := i + 1
+			for end < len(source) && source[end].Depth != 0 {
+				end++
+			}
+			return source[root].Issue.ID, source[root:end]
+		}
+	}
+	return "", nil
+}
+
+// revealedTreeScope rebuilds guides for a whole normalized tree while keeping
+// each source issue's raw parent and the standard sibling ordering.
+func revealedTreeScope(full, members []treeRow) []treeRow {
+	eligible := make(map[string]bool, len(members))
+	for _, row := range members {
+		eligible[row.Issue.ID] = true
+	}
+	return filterTree(full, func(issue beads.Issue) bool { return eligible[issue.ID] })
+}
+
 // openTreeMembership marks every issue whose depth-zero root has raw status
 // open. Each qualifying root's contiguous descendant range is eligible at
 // every depth, whatever its own status; other trees contribute nothing.

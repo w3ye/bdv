@@ -117,6 +117,42 @@ func TestFilterChordCancellationDeadlineAndGeneration(t *testing.T) {
 	}
 }
 
+func TestFilterChordClearsRevealEvenForSameFilter(t *testing.T) {
+	for _, tc := range []struct {
+		key    string
+		filter issueFilter
+		status string
+	}{
+		{"a", filterAll, "open"}, {"o", filterOpen, "open"}, {"b", filterBlocked, "blocked"}, {"c", filterClosed, "closed"}, {"i", filterInProgress, "in_progress"},
+	} {
+		t.Run(tc.key, func(t *testing.T) {
+			m := filteredModel([]beads.Issue{{ID: "root", Status: "deferred"}, {ID: "child", Parent: "root", Status: tc.status}, {ID: "outside", Status: tc.status}})
+			m.setFilter(tc.filter)
+			if !m.selectScopedIssue("child") {
+				t.Fatal("missing fixture child")
+			}
+			m = navigate(m, "P")
+			assertFilterIDs(t, m.rows, "root", "child")
+			if m.treeRootID != "root" || m.selectedID() != "root" {
+				t.Fatal("P unavailable in explicit filter")
+			}
+			m, _ = filterKey(m, "f")
+			m, _ = filterKey(m, "esc")
+			if m.treeRootID != "root" {
+				t.Fatal("cancelled chord cleared reveal")
+			}
+			m, _ = filterKey(m, "f")
+			m, _ = filterKey(m, tc.key)
+			if m.treeRootID != "" || m.filter != tc.filter || !m.rowContains("outside") {
+				t.Fatal("same-filter choice failed to clear reveal")
+			}
+			if tc.filter != filterAll && m.rowContains("root") {
+				t.Fatal("cleared reveal still bypasses status filter")
+			}
+		})
+	}
+}
+
 func TestFilterChordModalIsolation(t *testing.T) {
 	for _, mode := range []string{"search", "creation", "labels", "metadata", "delete", "editing"} {
 		m := navigationModel([]beads.Issue{{ID: "a", IssueType: "task", Status: "open"}})

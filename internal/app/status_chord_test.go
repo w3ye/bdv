@@ -154,6 +154,37 @@ func TestStatusChordCancellationExpiryAndStaleTicks(t *testing.T) {
 	}
 }
 
+func TestStatusChordReadbackRetainsRevealedTree(t *testing.T) {
+	l := &statusLoader{issues: []beads.Issue{{ID: "root", Status: "closed"}, {ID: "child", Parent: "root", Status: "open"}}}
+	m := readyStatusModel(l)
+	m.setFilter(filterOpen)
+	m = navigate(m, "P")
+	if m.selectedID() != "root" {
+		t.Fatal("reveal did not select filtered-out root")
+	}
+	m = navigate(m, "j")
+	m, _ = pressStatus(m, "c")
+	m, write := pressStatus(m, "c")
+	if write == nil {
+		t.Fatal("revealed child did not accept status edit")
+	}
+	next, refresh := m.Update(write())
+	m = next.(model)
+	if refresh == nil {
+		t.Fatal("status edit did not request readback")
+	}
+	for _, cmd := range refresh().(tea.BatchMsg) {
+		if msg, ok := cmd().(loadedMsg); ok {
+			next, _ = m.Update(msg)
+			m = next.(model)
+		}
+	}
+	assertFilterIDs(t, m.rows, "root", "child")
+	if m.treeRootID != "root" || m.filter != filterOpen || m.selectedID() != "child" || m.selectedIssue().Status != "closed" || !strings.Contains(m.View(), "closed") || len(l.writes) != 1 || l.writes[0] != "child:closed" {
+		t.Fatal("status readback lost reveal, selection, or updated Details")
+	}
+}
+
 func TestStatusChordModalIsolationAndFailure(t *testing.T) {
 	l := &statusLoader{issues: []beads.Issue{{ID: "a", Status: "open"}}, failure: errors.New("bd denied write because this issue has an unresolved dependency and must be inspected")}
 	for _, modal := range []string{"search", "creation", "labels", "metadata", "editing"} {

@@ -124,7 +124,11 @@ func (m model) renderPanels() string {
 		}
 	}
 	heading += " · " + watch
-	heading += fmt.Sprintf(" · %s (%d)", m.filter.name(), len(m.scopeRows))
+	scope := m.filter.name()
+	if m.treeRootID != "" {
+		scope = "tree " + printable(m.treeRootID)
+	}
+	heading += fmt.Sprintf(" · %s (%d)", scope, len(m.scopeRows))
 	issueLines := renderPanel(issues, heading, m.issueLines(issues.rows, issues.contentWidth()))
 	var lines []string
 	if details.width > 0 {
@@ -155,6 +159,9 @@ func (m model) renderPanels() string {
 				} else {
 					footer += fmt.Sprintf(" · %d matches", count)
 				}
+			}
+			if m.searchScopeFeedback != "" {
+				footer += " · " + printable(m.searchScopeFeedback)
 			}
 		} else if m.statusArmed {
 			footer = string(ModeStatus) + " " + printable(m.statusID) + statusBindingFooter
@@ -299,6 +306,9 @@ func (m model) issueLines(height, width int) []string {
 		lines = strings.Split(ansi.Wrap("Could not load issues: "+printable(m.err.Error()), max(1, width), " "), "\n")
 		return append(lines, "Install bd and ensure it is on PATH.", "Open a beads project or run bd init there.", "Press r to retry.")
 	case len(m.rows) == 0:
+		if m.treeRootID != "" {
+			return []string{"No issues in tree " + printable(m.treeRootID) + ".", "Switch filters to see other issues."}
+		}
 		if len(m.issues) == 0 {
 			return []string{"No issues in this project.", "Press n to create one."}
 		}

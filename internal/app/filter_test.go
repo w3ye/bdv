@@ -157,6 +157,10 @@ func TestFilterParentJumpExplicitlyRevealsHiddenParent(t *testing.T) {
 	// the individual-status open view is what leaves the parent reachable.
 	assertFilterIDs(t, m.rows)
 	m.setFilter(filterOpen)
+	m = navigate(m, "p")
+	if m.selectedID() != "b" || m.filter != filterOpen || !strings.Contains(strings.ToLower(m.feedback), "filter") {
+		t.Fatalf("p must explain the excluded parent without changing filter: %q", m.feedback)
+	}
 	m = navigate(m, "@")
 	if m.selectedID() != "a" || m.filter != filterAll || !strings.Contains(m.feedback, "Showing all issues") {
 		t.Fatal("@ did not explicitly reveal the filtered-out real parent")
@@ -166,6 +170,199 @@ func TestFilterParentJumpExplicitlyRevealsHiddenParent(t *testing.T) {
 	m = navigate(m, "@")
 	if m.focusRootID != "" || m.selectedID() != "a" || m.filter != filterAll || !strings.Contains(m.feedback, "Showing all issues") {
 		t.Fatal("focused @ did not reveal the parent outside both focus and filter")
+	}
+}
+
+func TestFilterShowParentScopeAndFeedback(t *testing.T) {
+	feedback := make(map[string]string)
+	for _, tc := range []struct {
+		name, selected, focus, want string
+		issues                      []beads.Issue
+	}{
+		{"none selected", "", "", "selected", nil},
+		{"no parent", "root", "", "no parent", []beads.Issue{{ID: "root", Status: "open"}}},
+		{"missing", "child", "", "missing", []beads.Issue{{ID: "child", Parent: "missing", Status: "open"}}},
+		{"filtered", "child", "", "filter", []beads.Issue{{ID: "root", Status: "closed"}, {ID: "child", Parent: "root", Status: "open"}}},
+		{"outside focus", "child", "child", "focus", []beads.Issue{{ID: "root", Status: "open"}, {ID: "child", Parent: "root", Status: "open"}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			m := filteredModel(tc.issues)
+			m.setFilter(filterOpen)
+			if tc.selected != "" && !m.selectScopedIssue(tc.selected) {
+				t.Fatal("fixture selection missing")
+			}
+			if tc.focus != "" {
+				m = navigate(m, "w")
+			}
+			before := strings.Join(filterIDs(m.rows), ",")
+			m = navigate(m, "p")
+			if m.selectedID() != tc.selected || m.focusRootID != tc.focus || m.filter != filterOpen || strings.Join(filterIDs(m.rows), ",") != before {
+				t.Fatal("p changed selection or scope on failure")
+			}
+			if !strings.Contains(strings.ToLower(m.feedback), tc.want) {
+				t.Fatalf("inaccurate feedback: %q", m.feedback)
+			}
+			if prior, exists := feedback[m.feedback]; exists {
+				t.Fatalf("%s and %s share feedback", prior, tc.name)
+			}
+			feedback[m.feedback] = tc.name
+		})
+	}
+	for _, focus := range []bool{false, true} {
+		m := filteredModel([]beads.Issue{{ID: "root", Status: "open"}, {ID: "parent", Parent: "root", Status: "closed"}, {ID: "child", Parent: "parent", Status: "open"}})
+		if focus {
+			m = navigate(m, "w")
+		}
+		m = navigate(navigate(m, "j"), "j")
+		m.detailsScroll = 3
+		// A retained selection can coexist with dormant collapsed ancestors.
+		m.collapsed = map[string]map[string]bool{m.focusRootID: {"root": true}}
+		m = navigate(m, "p")
+		if m.selectedID() != "parent" || m.filter != filterOpenTrees || m.isCollapsed("root") || m.detailsScroll != 0 || (focus && m.focusRootID != "root") {
+			t.Fatal("p did not reveal the real parent while retaining its scope")
+		}
+		assertFilterIDs(t, m.rows, "root", "parent", "child")
+	}
+}
+
+func TestFilterRevealTreeSearchCollapseAndFocus(t *testing.T) {
+	m := filteredModel([]beads.Issue{
+		{ID: "root", Status: "closed", IssueType: "epic"},
+		{ID: "mid", Parent: "root", Status: "blocked", IssueType: "feature"},
+		{ID: "leaf", Parent: "mid", Status: "open", Title: "needle"},
+		{ID: "deferred", Parent: "root", Status: "deferred", IssueType: "gate"},
+		{ID: "doing", Parent: "root", Status: "in_progress", IssueType: "chore"},
+		{ID: "outside", Status: "open", Title: "needle outside"},
+		{ID: "outside-child", Parent: "outside", Status: "open"},
+	})
+	m.setFilter(filterOpen)
+	if !m.selectScopedIssue("leaf") {
+		t.Fatal("missing leaf")
+	}
+	m = navigate(m, "w")
+	m.collapsed = map[string]map[string]bool{"": {"root": true, "mid": true, "outside": true}}
+	m.detailsScroll = 3
+	m = navigate(m, "P")
+	assertFilterIDs(t, m.rows, "root", "deferred", "doing", "mid", "leaf")
+	if m.selectedID() != "root" || m.focusRootID != "" || m.filter != filterOpen || m.detailsScroll != 0 || !strings.Contains(m.View(), "tree root") || !m.collapsed[""]["outside"] {
+		t.Fatal("P did not enter the full tree, clear focus, reset Details, or preserve unrelated collapse")
+	}
+	m = navigate(m, "z")
+	assertFilterIDs(t, m.rows, "root")
+	m = navigate(m, "/")
+	for _, key := range "needle" {
+		m = navigate(m, string(key))
+	}
+	if m.selectedID() != "leaf" || m.searchMatchCount("needle") != 1 {
+		t.Fatal("search escaped reveal or failed to expand match")
+	}
+	m = searchKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+	m = navigate(m, "p")
+	if m.selectedID() != "mid" || m.filter != filterOpen {
+		t.Fatal("p rejected a revealed blocked parent")
+	}
+	m = navigate(m, "P")
+	if m.selectedID() != "root" {
+		t.Fatal("repeated P did not reselect root")
+	}
+	m = navigate(m, "j") // deferred leaf
+	m = navigate(m, "w")
+	if m.focusRootID != "deferred" || strings.Contains(m.View(), "tree root") {
+		t.Fatal("focus did not replace reveal")
+	}
+	assertFilterIDs(t, m.rows) // underlying open filter applies again
+	m = navigate(m, "w")
+	if !m.collapsed[""]["outside"] {
+		t.Fatal("reveal lost unrelated collapse")
+	}
+
+	empty := filteredModel(nil)
+	empty = navigate(empty, "P")
+	if !strings.Contains(strings.ToLower(empty.feedback), "selected") {
+		t.Fatal("P needs no-selection feedback")
+	}
+}
+
+func TestFilterRevealTreeRefreshLifecycle(t *testing.T) {
+	issues := []beads.Issue{{ID: "root", Status: "open"}, {ID: "child", Parent: "root", Status: "open"}, {ID: "other", Status: "closed"}}
+	m := filteredModel(issues)
+	m = navigate(navigate(m, "j"), "P")
+	for _, status := range []string{"closed", "open"} {
+		issues[0].Status = status
+		m = navigate(m, "r")
+		next, _ := m.Update(loadedMsg{issues: append([]beads.Issue(nil), issues...), generation: m.watchGeneration})
+		m = next.(model)
+		assertFilterIDs(t, m.rows, "root", "child")
+		if m.selectedID() != "root" || !strings.Contains(m.View(), "tree root") {
+			t.Fatal("manual refresh lost reveal after root status change")
+		}
+	}
+	// Watch refresh recomputes the highest tree after the anchor is reparented.
+	issues[0].Parent = "other"
+	m.startLoad()
+	next, _ := m.Update(loadedMsg{issues: issues, generation: m.watchGeneration})
+	m = next.(model)
+	assertFilterIDs(t, m.rows, "other", "root", "child")
+	if m.selectedID() != "root" {
+		t.Fatal("reparent refresh lost surviving selection")
+	}
+	// Descendants joining/leaving the recomputed tree update scope and retain
+	// a surviving selected ID rather than its former row index.
+	issues = append(issues, beads.Issue{ID: "new", Parent: "root", Status: "deferred"}, beads.Issue{ID: "elsewhere", Status: "closed"})
+	issues[1].Parent = "elsewhere"
+	m.reconcileIssues(issues)
+	assertFilterIDs(t, m.rows, "other", "root", "new")
+	if m.selectedID() != "root" || m.treeRootID != "other" {
+		t.Fatal("membership refresh lost re-anchored root or selection")
+	}
+	// Removing the current root exits reveal and falls back to the active filter.
+	m.reconcileIssues([]beads.Issue{{ID: "root", Status: "open"}, {ID: "child", Parent: "root", Status: "closed"}})
+	assertFilterIDs(t, m.rows, "root", "child")
+	if strings.Contains(m.View(), "tree other") || m.selectedID() != "root" || m.feedback == "" {
+		t.Fatal("deleted root did not exit with feedback and a valid selection")
+	}
+	m = navigate(m, "P")
+	m.reconcileIssues([]beads.Issue{{ID: "child", Status: "open"}})
+	if m.treeRootID != "" || m.selectedID() != "child" || !strings.Contains(m.feedback, "root") {
+		t.Fatal("deleting the selected reveal root left a stale selection or missing feedback")
+	}
+}
+
+func TestFilterRevealRootDeletionDuringSearch(t *testing.T) {
+	for _, exit := range []tea.KeyType{tea.KeyEsc, tea.KeyEnter} {
+		t.Run(tea.KeyMsg{Type: exit}.String(), func(t *testing.T) {
+			child := beads.Issue{ID: "child", Parent: "root", Status: "open", Title: "needle"}
+			m := filteredModel([]beads.Issue{{ID: "root", Status: "closed"}, child})
+			m.width, m.height = 120, 24
+			m.setFilter(filterOpen)
+			m = navigate(navigate(m, "P"), "/")
+			for _, key := range "needle" {
+				m = navigate(m, string(key))
+			}
+			m.watchEnabled = true
+			m.startLoad()
+			next, _ := m.Update(loadedMsg{issues: []beads.Issue{child}, generation: m.watchGeneration})
+			m = next.(model)
+			if m.treeRootID != "" || m.selectedID() != "child" {
+				t.Fatal("refresh did not exit reveal with surviving search selection")
+			}
+			assertExplanation := func() {
+				t.Helper()
+				if !strings.Contains(m.View(), "Tree root root is no longer in the issue list") {
+					t.Fatalf("scope-exit explanation missing from view: %s", m.View())
+				}
+			}
+			assertExplanation()
+			if !strings.Contains(m.View(), "/needle") {
+				t.Fatal("scope-exit explanation replaced search prompt")
+			}
+			m = navigate(m, "x") // no-match previews must also retain the explanation
+			assertExplanation()
+			m = searchKey(m, tea.KeyMsg{Type: tea.KeyBackspace})
+			assertExplanation()
+			m = searchKey(m, tea.KeyMsg{Type: exit})
+			assertExplanation()
+		})
 	}
 }
 
@@ -246,7 +443,7 @@ func (p filterSmokeProgram) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	next, cmd := p.model.Update(msg)
 	p.model = next.(model)
 	if !p.selected && p.err == nil && p.selectScopedIssue(p.child) {
-		// The child joins the visible scope only after showing all issues.
+		// Select the designated fixture once it first joins the visible scope.
 		p.selected = true
 	}
 	if _, ok := msg.(loadedMsg); ok && p.err == nil {
@@ -295,14 +492,28 @@ func TestRealBDFilterProjectionProgram(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := client.SetStatus(ctx, parent, "blocked"); err != nil {
+	// bd normally refuses to close a parent with an open child. Force only
+	// this disposable fixture into the mixed-status state the viewer supports.
+	if output, err := exec.CommandContext(ctx, "bd", "-C", dir, "--sandbox", "update", parent, "--status", "closed", "--force", "--json").CombinedOutput(); err != nil {
+		t.Fatalf("close smoke root: %v: %s", err, output)
+	}
+	openRoot, err := client.Create(ctx, beads.CreateRequest{Title: "TUI default open root"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	openParent, err := client.Create(ctx, beads.CreateRequest{Title: "TUI default nested parent", Parent: openRoot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	openChild, err := client.Create(ctx, beads.CreateRequest{Title: "TUI default nested child", Parent: openParent})
+	if err != nil {
 		t.Fatal(err)
 	}
 	input, writer := io.Pipe()
 	defer input.Close()
 	defer writer.Close()
 	ready, keys := make(chan model, 1), make(chan model, 2)
-	program := tea.NewProgram(filterSmokeProgram{model: newModel(ctx, client), child: child, ready: ready, keys: keys},
+	program := tea.NewProgram(filterSmokeProgram{model: newModel(ctx, client), child: openChild, ready: ready, keys: keys},
 		tea.WithInput(input), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignalHandler())
 	finished := make(chan struct{})
 	go func() { program.Run(); close(finished) }()
@@ -318,10 +529,53 @@ func TestRealBDFilterProjectionProgram(t *testing.T) {
 		}
 	}
 	m := wait(ready)
-	// The blocked root's whole tree, including the open child, is excluded
+	// The closed root's whole tree, including the open child, is excluded
 	// from the default projection without losing the loaded source.
 	if m.filter != filterOpenTrees || len(m.fullRows) != len(m.issues) || m.rowContains(parent) || m.rowContains(child) {
-		t.Fatal("real bd list did not exclude the blocked root's whole tree")
+		t.Fatal("real bd list did not exclude the closed root's whole tree")
+	}
+	send := func(key byte) model {
+		t.Helper()
+		if _, err := writer.Write([]byte{key}); err != nil {
+			t.Fatal(err)
+		}
+		return wait(keys)
+	}
+	m = send('p')
+	if m.selectedID() != openParent || m.filter != filterOpenTrees {
+		t.Fatal("terminal p failed on nested default-view issue")
+	}
+	m = send('f')
+	m = send('o')
+	m = send('g')
+	m = send('g')
+	for i := 0; m.selectedID() != child && i < len(m.rows); i++ {
+		m = send('j')
+	}
+	if m.selectedID() != child {
+		t.Fatal("open child under closed root not selectable in fo")
+	}
+	m = send('p')
+	if m.selectedID() != child || m.filter != filterOpen || !strings.Contains(strings.ToLower(m.feedback), "filter") {
+		t.Fatal("terminal p escaped open filter")
+	}
+	m = send('P')
+	assertFilterIDs(t, m.rows, parent, child)
+	if m.selectedID() != parent || m.treeRootID != parent || !strings.Contains(m.View(), "tree "+parent) {
+		t.Fatal("terminal P failed to reveal closed root")
+	}
+	m = send('f')
+	m = send('o')
+	if m.treeRootID != "" || m.rowContains(parent) || !m.rowContains(openRoot) {
+		t.Fatal("terminal same-filter choice did not clear reveal")
+	}
+	m = send('g')
+	m = send('g')
+	for i := 0; m.selectedID() != child && i < len(m.rows); i++ {
+		m = send('j')
+	}
+	if m.selectedID() != child {
+		t.Fatal("child unavailable after clearing reveal")
 	}
 	for _, key := range []byte{'f', 'a', '@'} {
 		if _, err := writer.Write([]byte{key}); err != nil {
