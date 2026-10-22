@@ -5,3 +5,7 @@
 .beads-credential-key
 .beads/proxieddb/
 *.gate.lock*
+
+# Local issue exports and environment-specific documentation
+/.beads/issues.jsonl
+/docs/bd-contract.md
