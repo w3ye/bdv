@@ -217,20 +217,29 @@ func TestLabelsSuccessfulWriteReloadFailureRetriesOnlyReload(t *testing.T) {
 }
 
 func TestLabelsReloadRetainsSelectionWhenExternalChangeMovesIssueOutOfFocus(t *testing.T) {
-	loader := &labelLoader{issues: []beads.Issue{{ID: "parent"}, {ID: "child", Parent: "parent", Labels: []string{"old"}}}}
-	m := navigationModel(loader.issues)
-	m.loader = loader
-	m = navigate(m, "w")
-	m = navigate(m, "j")
-	m, _ = labelRune(m, "l")
-	m, _ = labelRune(m, ", new")
-	m, write := labelKey(m, tea.KeyMsg{Type: tea.KeyEnter})
-	updated, _ := m.Update(write())
-	m = updated.(model)
-	loader.issues[1].Parent = ""
-	updated, _ = m.Update(loadedMsg{issues: loader.issues, generation: m.watchGeneration})
-	m = updated.(model)
-	if m.labelsOpen || m.focusRootID != "" || m.selectedID() != "child" || !reflect.DeepEqual(m.selectedIssue().Labels, []string{"old", "new"}) {
-		t.Fatalf("moved issue lost selection or labels after refresh: selected=%q focus=%q labels=%v", m.selectedID(), m.focusRootID, m.selectedIssue().Labels)
+	for _, marked := range []bool{false, true} {
+		loader := &labelLoader{issues: []beads.Issue{{ID: "parent"}, {ID: "child", Parent: "parent", Labels: []string{"old"}}}}
+		m := navigationModel(loader.issues)
+		m.loader = loader
+		if marked {
+			m = markCursor(m)
+		}
+		m = navigate(m, "w")
+		m = navigate(m, "j")
+		m, _ = labelRune(m, "l")
+		m, _ = labelRune(m, ", new")
+		m, write := labelKey(m, tea.KeyMsg{Type: tea.KeyEnter})
+		updated, _ := m.Update(write())
+		m = updated.(model)
+		loader.issues[1].Parent = ""
+		updated, _ = m.Update(loadedMsg{issues: loader.issues, generation: m.watchGeneration})
+		m = updated.(model)
+		if m.labelsOpen || m.focusActive() != marked || m.selectedID() != "child" || !reflect.DeepEqual(m.selectedIssue().Labels, []string{"old", "new"}) {
+			t.Fatalf("moved issue lost selection or labels after refresh: selected=%q focus=%q labels=%v", m.selectedID(), m.focusRootID, m.selectedIssue().Labels)
+		}
+		if marked {
+			assertMarked(t, m, "parent", "child")
+			assertFilterIDs(t, m.rows, "child", "parent")
+		}
 	}
 }

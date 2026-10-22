@@ -234,33 +234,45 @@ func TestDeleteLongImpactCanBeInspected(t *testing.T) {
 }
 
 func TestDeleteOutgoingOnlyFocusAndReloadFailure(t *testing.T) {
-	l := &deleteLoader{issues: []beads.Issue{{ID: "a"}, {ID: "b", Parent: "a"}, {ID: "z"}}, shown: beads.Issue{ID: "b", Parent: "a", Dependencies: []beads.Edge{{IssueID: "b", DependsOnID: "a", Type: "parent-child"}}}, preview: []string{"a"}}
-	m := deletionModel(l)
-	m = navigate(m, "j")
-	m = navigate(m, "w")
-	m, cmd := deleteKey(m, "D")
-	m, _ = deliverDelete(m, cmd)
-	if !strings.Contains(ansi.Strip(m.View()), "Parents/prerequisites") || strings.Contains(ansi.Strip(m.View()), "Orphaned children/dependents") {
-		t.Fatal("outgoing parent incorrectly called orphan")
-	}
-	m, _ = deleteKey(m, "b")
-	m, _ = deleteEnter(m)
-	m, _ = deleteKey(m, "LINKS")
-	m, cmd = deleteEnter(m)
-	m, cmd = deliverDelete(m, cmd)
-	m, cmd = deliverDelete(m, cmd)
-	l.loadErr = errors.New("offline")
-	m, _ = deliverDelete(m, cmd)
-	if !m.deleteOpen || !m.deleteSaved || l.writes != 1 || !strings.Contains(m.View(), "offline") {
-		t.Fatal("reload failure lost known deletion")
-	}
-	l.loadErr = nil
-	m, cmd = deleteEnter(m)
-	if cmd == nil || l.writes != 1 {
-		t.Fatal("retry repeated delete rather than reload")
-	}
-	m, _ = deliverDelete(m, cmd)
-	if m.deleteOpen || m.focusRootID != "" || m.selectedID() != "a" || l.writes != 1 {
-		t.Fatalf("focused root deletion failed: focus=%s selected=%s writes=%d", m.focusRootID, m.selectedID(), l.writes)
+	for _, marked := range []bool{false, true} {
+		l := &deleteLoader{issues: []beads.Issue{{ID: "a"}, {ID: "b", Parent: "a"}, {ID: "z"}}, shown: beads.Issue{ID: "b", Parent: "a", Dependencies: []beads.Edge{{IssueID: "b", DependsOnID: "a", Type: "parent-child"}}}, preview: []string{"a"}}
+		m := deletionModel(l)
+		if marked {
+			m = markCursor(m)
+		}
+		m = navigate(m, "j")
+		m = navigate(m, "w")
+		if marked {
+			m = navigate(m, "j")
+		}
+		m, cmd := deleteKey(m, "D")
+		m, _ = deliverDelete(m, cmd)
+		if !strings.Contains(ansi.Strip(m.View()), "Parents/prerequisites") || strings.Contains(ansi.Strip(m.View()), "Orphaned children/dependents") {
+			t.Fatal("outgoing parent incorrectly called orphan")
+		}
+		m, _ = deleteKey(m, "b")
+		m, _ = deleteEnter(m)
+		m, _ = deleteKey(m, "LINKS")
+		m, cmd = deleteEnter(m)
+		m, cmd = deliverDelete(m, cmd)
+		m, cmd = deliverDelete(m, cmd)
+		l.loadErr = errors.New("offline")
+		m, _ = deliverDelete(m, cmd)
+		if !m.deleteOpen || !m.deleteSaved || l.writes != 1 || !strings.Contains(m.View(), "offline") {
+			t.Fatal("reload failure lost known deletion")
+		}
+		l.loadErr = nil
+		m, cmd = deleteEnter(m)
+		if cmd == nil || l.writes != 1 {
+			t.Fatal("retry repeated delete rather than reload")
+		}
+		m, _ = deliverDelete(m, cmd)
+		if m.deleteOpen || m.focusActive() != marked || m.selectedID() != "a" || l.writes != 1 {
+			t.Fatalf("focused root deletion failed: focus=%s selected=%s writes=%d", m.focusRootID, m.selectedID(), l.writes)
+		}
+		if marked {
+			assertFilterIDs(t, m.rows, "a")
+			assertMarked(t, m, "a")
+		}
 	}
 }

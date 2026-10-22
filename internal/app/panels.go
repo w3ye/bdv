@@ -107,7 +107,12 @@ func (m model) footerHeight() int {
 func (m model) renderPanels() string {
 	issues, details := m.panelLayout()
 	heading := "Issues"
-	if m.focusRootID != "" {
+	if len(m.markedIDs) > 0 {
+		heading += fmt.Sprintf(" · %d marked", len(m.markedIDs))
+	}
+	if m.focusIDs != nil {
+		heading += fmt.Sprintf(" · FOCUS %d issues", len(m.focusIDs))
+	} else if m.focusRootID != "" {
 		heading += " · FOCUS " + printable(m.focusRootID)
 	}
 	watch := "watch off"
@@ -327,9 +332,14 @@ func (m model) issueLines(height, width int) []string {
 		if i == m.selected {
 			prefix = "▸ "
 		}
+		if m.markedIDs[row.Issue.ID] {
+			prefix += "[x] "
+		} else {
+			prefix += "[ ] "
+		}
 		prefix += branch(row)
 		if row.HasChildren {
-			if m.collapsed[m.focusRootID][row.Issue.ID] {
+			if m.collapseScope()[row.Issue.ID] {
 				prefix += "▸ "
 			} else {
 				prefix += "▾ "

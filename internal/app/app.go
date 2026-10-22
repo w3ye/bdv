@@ -196,6 +196,10 @@ type model struct {
 	editIssue           beads.Issue
 	editPath            string
 	focusRootID         string
+	focusIDs            map[string]bool
+	focusSnapshotKey    string
+	snapshotCollapsed   map[string]map[string]bool
+	markedIDs           map[string]bool
 	treeRootID          string
 	focusReturnScroll   int
 	focusReturnTopID    string
@@ -248,6 +252,7 @@ type model struct {
 	searchOriginID      string
 	searchOriginTopID   string
 	searchOpened        map[string]bool
+	searchOpenedScope   map[string]bool
 	searchScopeFeedback string
 	searchOriginScroll  int
 	searchOriginDetails int
@@ -533,6 +538,10 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		// The first key of the normal-mode first-issue chord arms the second.
+		if m.pendingG && action == "mark" {
+			m.pendingG = false
+			return m, nil
+		}
 		if len(normalFirstChord) == 2 && key == normalFirstChord[:1] && m.pendingG {
 			m.pendingG = false
 			m.selectRow(0)
@@ -591,6 +600,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.selectRow(len(m.rows) - 1)
 		case "focus":
 			m.toggleFocus()
+		case "mark":
+			m.toggleMarks()
 		case "watch":
 			return m, m.toggleWatch()
 		case "parent":
@@ -843,7 +854,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					if m.issues[i].ID != id {
 						continue
 					}
-					if m.focusRootID != "" && !m.rowContains(id) {
+					if m.focusActive() && !m.rowContains(id) {
 						m.exitFocus(id)
 					}
 					m.revealIssue(id)
@@ -872,7 +883,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				id := m.creationReloadID
 				for i := range m.issues {
 					if m.issues[i].ID == id {
-						if m.focusRootID != "" && !m.rowContains(id) {
+						if m.focusActive() && !m.rowContains(id) {
 							m.exitFocus(id)
 						}
 						m.revealIssue(id)
@@ -897,7 +908,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			}
 			if m.deleteOpen && m.deleteSaved {
 				// reconcileIssues already restored the full scope if the
-				// focused root disappeared from the refreshed source.
+				// entire focus disappeared from the refreshed source.
 				for _, id := range []string{m.deleteNextID, m.deletePreviousID} {
 					if row := visibleTreeIndex(m.scopeRows, m.rows, id); row >= 0 {
 						m.selected = row
@@ -1045,16 +1056,19 @@ func (m *model) reconcileIssues(issues []beads.Issue) {
 }
 
 // rebuildRows derives reveal membership from the complete normalized tree.
-// Otherwise it filters the focused subtree, then applies collapsed branches.
-// Deleted scope roots restore the active filter without changing it.
+// Otherwise it filters the focused subtree or snapshot, then applies collapse.
+// Missing focus membership restores the active filter without changing it.
 func (m *model) rebuildRows() {
 	m.hoveredID = ""
 	m.fullRows = buildTree(m.issues)
+	m.reconcileMarks()
+	// Restore previews before pruning their original scope or its members.
+	m.restoreSearchBranches()
+	surviving := make(map[string]bool, len(m.fullRows))
+	for _, row := range m.fullRows {
+		surviving[row.Issue.ID] = true
+	}
 	if m.collapsed != nil {
-		surviving := make(map[string]bool, len(m.fullRows))
-		for _, row := range m.fullRows {
-			surviving[row.Issue.ID] = true
-		}
 		for scope, ids := range m.collapsed {
 			if scope != "" && !surviving[scope] {
 				delete(m.collapsed, scope)
@@ -1067,7 +1081,13 @@ func (m *model) rebuildRows() {
 			}
 		}
 	}
-	source := m.fullRows
+	for _, ids := range m.snapshotCollapsed {
+		for id := range ids {
+			if !surviving[id] {
+				delete(ids, id)
+			}
+		}
+	}
 	if m.treeRootID != "" {
 		root, members := normalizedTree(m.fullRows, m.treeRootID)
 		if root != "" {
@@ -1082,22 +1102,7 @@ func (m *model) rebuildRows() {
 		}
 		m.treeRootID = ""
 	}
-	if m.focusRootID != "" {
-		found := false
-		for i := range m.fullRows {
-			if m.fullRows[i].Issue.ID == m.focusRootID {
-				source = focusedRows(m.fullRows, i)
-				found = true
-				break
-			}
-		}
-		if !found {
-			m.focusRootID = ""
-			m.focusReturnScroll = 0
-			m.focusReturnTopID = ""
-			m.feedback = "Focused issue is no longer in the issue list; showing all issues."
-		}
-	}
+	source := m.focusedSource()
 	m.scopeRows = source
 	switch m.filter {
 	case filterAll:
@@ -1108,7 +1113,7 @@ func (m *model) rebuildRows() {
 	default:
 		m.scopeRows = filterTree(source, m.filter.matches)
 	}
-	m.rows = projectTree(m.scopeRows, m.collapsed[m.focusRootID])
+	m.rows = projectTree(m.scopeRows, m.collapseScope())
 }
 
 // setFilter changes the visible projection without discarding source issues,
@@ -1138,7 +1143,7 @@ func (m *model) canCollapse(id string) bool {
 }
 
 func (m *model) isCollapsed(id string) bool {
-	return m.canCollapse(id) && m.collapsed[m.focusRootID][id]
+	return m.canCollapse(id) && m.collapseScope()[id]
 }
 
 // toggleCollapse projects the selected branch without removing source issues.
@@ -1148,19 +1153,14 @@ func (m *model) toggleCollapse() {
 	if !m.canCollapse(id) {
 		return
 	}
-	if m.collapsed == nil {
-		m.collapsed = make(map[string]map[string]bool)
-	}
-	if m.collapsed[m.focusRootID] == nil {
-		m.collapsed[m.focusRootID] = make(map[string]bool)
-	}
-	if m.collapsed[m.focusRootID][id] {
-		delete(m.collapsed[m.focusRootID], id)
+	collapsed := m.writableCollapseScope()
+	if collapsed[id] {
+		delete(collapsed, id)
 	} else {
-		m.collapsed[m.focusRootID][id] = true
+		collapsed[id] = true
 	}
 	m.hoveredID = ""
-	m.rows = projectTree(m.scopeRows, m.collapsed[m.focusRootID])
+	m.rows = projectTree(m.scopeRows, m.collapseScope())
 	m.ensureSelectedVisible()
 }
 
@@ -1178,12 +1178,13 @@ func (m *model) revealIssue(id string) {
 		for depth, j := m.scopeRows[i].Depth-1, i-1; j >= 0 && depth >= 0; j-- {
 			if m.scopeRows[j].Depth == depth {
 				ancestor := m.scopeRows[j].Issue.ID
-				if m.collapsed[m.focusRootID][ancestor] {
-					delete(m.collapsed[m.focusRootID], ancestor)
+				if m.collapseScope()[ancestor] {
+					delete(m.collapseScope(), ancestor)
 					changed = true
 					if m.searching {
 						if m.searchOpened == nil {
 							m.searchOpened = make(map[string]bool)
+							m.searchOpenedScope = m.collapseScope()
 						}
 						m.searchOpened[ancestor] = true
 					}
@@ -1192,7 +1193,7 @@ func (m *model) revealIssue(id string) {
 			}
 		}
 		if changed {
-			m.rows = projectTree(m.scopeRows, m.collapsed[m.focusRootID])
+			m.rows = projectTree(m.scopeRows, m.collapseScope())
 		}
 		return
 	}
@@ -1203,9 +1204,10 @@ func (m *model) restoreSearchBranches() bool {
 		return false
 	}
 	for id := range m.searchOpened {
-		m.collapsed[m.focusRootID][id] = true
+		m.searchOpenedScope[id] = true
 	}
 	m.searchOpened = nil
+	m.searchOpenedScope = nil
 	return true
 }
 
@@ -1236,18 +1238,22 @@ func (m *model) toggleFocus() {
 	if m.loading || (m.err != nil && !m.hasLoaded) {
 		return
 	}
-	if m.focusRootID != "" {
+	if m.focusActive() {
 		m.exitFocus(m.selectedID())
 		return
 	}
-	if m.selectedIssue() == nil {
+	if len(m.markedIDs) == 0 && m.selectedIssue() == nil {
 		m.feedback = "No issue selected to focus."
 		return
 	}
 	// A full-project read remains valid after changing the visible scope.
 	m.restoreSearchBranches()
 	m.treeRootID = ""
-	m.focusRootID = m.selectedID()
+	if len(m.markedIDs) > 0 {
+		m.snapshotFocus()
+	} else {
+		m.focusRootID = m.selectedID()
+	}
 	m.focusReturnScroll = m.scroll
 	if top := m.visibleIssueStart(); top < len(m.rows) {
 		m.focusReturnTopID = m.rows[top].Issue.ID
@@ -1262,7 +1268,9 @@ func (m *model) toggleFocus() {
 func (m *model) exitFocus(selectedID string) {
 	offset := m.selected - m.visibleIssueStart()
 	previousID, rootID := m.selectedID(), m.focusRootID
-	m.focusRootID = ""
+	markedFocus := m.focusIDs != nil
+	m.restoreSearchBranches()
+	m.clearFocus()
 	m.rebuildRows()
 	m.revealIssue(selectedID)
 	index := visibleTreeIndex(m.scopeRows, m.rows, selectedID)
@@ -1273,7 +1281,7 @@ func (m *model) exitFocus(selectedID string) {
 		m.detailsScroll = 0
 	}
 	m.selected = index
-	if selectedID == rootID {
+	if markedFocus || selectedID == rootID {
 		m.scroll = m.focusReturnScroll
 		if top := visibleTreeIndex(m.scopeRows, m.rows, m.focusReturnTopID); top >= 0 {
 			m.scroll = top
@@ -1375,7 +1383,7 @@ func (m *model) selectScopedIssue(id string) bool {
 
 func (m *model) restoreSearchOrigin() {
 	if m.restoreSearchBranches() {
-		m.rows = projectTree(m.scopeRows, m.collapsed[m.focusRootID])
+		m.rows = projectTree(m.scopeRows, m.collapseScope())
 	}
 	if !m.selectScopedIssue(m.searchOriginID) {
 		m.selectRow(0)
@@ -1395,7 +1403,7 @@ func (m *model) previewSearch() {
 		return
 	}
 	if m.restoreSearchBranches() {
-		m.rows = projectTree(m.scopeRows, m.collapsed[m.focusRootID])
+		m.rows = projectTree(m.scopeRows, m.collapseScope())
 	}
 	sensitive := strings.IndexFunc(m.searchInput, unicode.IsUpper) >= 0
 	origin := 0
@@ -1468,6 +1476,9 @@ func (m *model) updateSearch(msg tea.KeyMsg) {
 			m.searchInput = m.searchInput[:len(m.searchInput)-size]
 			m.previewSearch()
 		}
+	case " ":
+		m.searchInput += " "
+		m.previewSearch()
 	default:
 		if msg.Type == tea.KeyRunes && len(msg.Runes) != 0 {
 			m.searchInput += string(msg.Runes)
@@ -1584,24 +1595,12 @@ func (m *model) showParent() {
 		if candidate.ID != parent {
 			continue
 		}
-		if m.focusRootID != "" {
-			for i, row := range m.fullRows {
-				if row.Issue.ID != m.focusRootID {
-					continue
-				}
-				inside := false
-				for _, member := range focusedRows(m.fullRows, i) {
-					if member.Issue.ID == parent {
-						inside = true
-						break
-					}
-				}
-				if !inside {
-					m.feedback = "Parent " + printable(parent) + " is outside the focused subtree."
-					return
-				}
-				break
+		if !m.focusContains(parent) {
+			m.feedback = "Parent " + printable(parent) + " is outside the focused subtree."
+			if m.focusIDs != nil {
+				m.feedback = "Parent " + printable(parent) + " is outside the focused selection."
 			}
+			return
 		}
 		if !m.rowContains(parent) {
 			m.feedback = "Parent " + printable(parent) + " is filtered out by " + m.filter.name() + "."
@@ -1625,7 +1624,7 @@ func (m *model) revealTree() {
 		return
 	}
 	m.restoreSearchBranches()
-	m.focusRootID = ""
+	m.clearFocus()
 	m.focusReturnScroll, m.focusReturnTopID = 0, ""
 	m.treeRootID = root
 	for _, row := range members {
@@ -1654,7 +1653,7 @@ func (m *model) jumpToParent() {
 		if hidden {
 			m.setFilter(filterAll)
 		}
-		if m.focusRootID != "" && !m.rowContains(parent) {
+		if m.focusActive() && !m.rowContains(parent) {
 			m.exitFocus(parent)
 		} else {
 			m.selectScopedIssue(parent)

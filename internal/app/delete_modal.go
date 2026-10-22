@@ -176,6 +176,9 @@ func (m *model) updateDelete(key tea.KeyMsg) tea.Cmd {
 			m.deleteInput = m.deleteInput[:len(m.deleteInput)-size]
 		}
 		m.deleteError = ""
+	} else if key.Type == tea.KeySpace {
+		m.deleteInput += " "
+		m.deleteError = ""
 	} else if key.Type == tea.KeyRunes {
 		for _, r := range key.Runes {
 			if !unicode.IsControl(r) {

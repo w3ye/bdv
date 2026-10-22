@@ -170,9 +170,11 @@ func submitCreation(t *testing.T, m model, parent string) (model, tea.Cmd) {
 func TestCreationSubmitPendingAndReconcileFocus(t *testing.T) {
 	for _, tc := range []struct {
 		name, parent string
+		marked       bool
 	}{
 		{name: "inside subtree", parent: "parent"},
 		{name: "outside subtree", parent: "other"},
+		{name: "new child outside marked snapshot", parent: "parent", marked: true},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			l := &createLoader{issues: []beads.Issue{{ID: "parent"}, {ID: "other"}}, id: "actual-generated-id"}
@@ -181,6 +183,9 @@ func TestCreationSubmitPendingAndReconcileFocus(t *testing.T) {
 			m.searchQuery = "existing search"
 			m.detailsScroll = 2
 			m = navigate(m, "G")
+			if tc.marked {
+				m = markCursor(m)
+			}
 			m = navigate(m, "w")
 			m = navigate(m, "W")
 			m, oldLoad := nextWatchLoad(t, m)
@@ -221,8 +226,11 @@ func TestCreationSubmitPendingAndReconcileFocus(t *testing.T) {
 			if m.creationOpen || m.selectedID() != l.id || m.detailsScroll != 0 || m.searchQuery != "existing search" || m.width != 72 || l.writes != 1 {
 				t.Fatalf("created issue not selected without disturbing unrelated view state: %+v", m)
 			}
-			if (m.focusRootID == "") != (tc.parent == "other") {
+			if !m.focusActive() != (tc.parent == "other" || tc.marked) {
 				t.Fatalf("wrong focus after creating %s under %s: %q", l.id, tc.parent, m.focusRootID)
+			}
+			if tc.marked {
+				assertMarked(t, m, "parent")
 			}
 			updated, _ = m.Update(loadedMsg{issues: []beads.Issue{{ID: "parent"}}, generation: oldGeneration})
 			if updated.(model).selectedID() != l.id {
