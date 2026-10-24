@@ -98,7 +98,7 @@ func TestProgramMultiSelectionNarrowTerminal(t *testing.T) {
 			t.Fatalf("cursor=%q rows=%v; want cursor=%q rows=%v", state.selectedID(), got, selected, ids)
 		}
 		view := ansi.Strip(state.View())
-		if !strings.Contains(view, "▸ [x]") || !strings.Contains(view, "4 marked") {
+		if !strings.Contains(view, "▸ ✓") || !strings.Contains(view, "4 marked") {
 			t.Fatalf("narrow view lost marked cursor or count: %s", view)
 		}
 		if state.focusActive() && !strings.Contains(view, "FOCUS 4 issues") {

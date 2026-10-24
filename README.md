@@ -43,7 +43,7 @@ Parent rows show `▾` when expanded and `▸` when collapsed; leaves show no br
 
 ### Marking and focusing multiple issues
 
-- **Space** marks the cursor issue and all descendants in the normalized parent tree, including collapsed or filter-hidden descendants. Navigate to another branch and press Space to add it. Marks use `[x]` versus `[ ]`; the cursor has a separate `▸` indicator. The heading counts all marked IDs, including hidden ones.
+- **Space** marks the cursor issue and all descendants in the normalized parent tree, including collapsed or filter-hidden descendants. Navigate to another branch and press Space to add it. Marked items show `✓`; unmarked items show no marker. The cursor has a separate `▸` indicator. The heading counts all marked IDs, including hidden ones.
 - Space on a fully marked branch clears that branch. Space on a partially marked branch marks every current member. Space on a leaf toggles only that leaf, so you can exclude it from a marked branch.
 - **`w`** focuses the marked IDs together; press `w` again to exit without clearing marks. The active filter still applies. Unmarked ancestors are omitted and matching marked descendants are promoted; deliberately unmarked descendants stay excluded. With no marks, `w` focuses the cursor issue's current subtree instead.
 - Marks are session-local ID snapshots. Refresh retains surviving IDs and prunes deleted ones; new or reparented-in descendants are not automatically marked. Press Space on a partially marked parent to include its current descendants.

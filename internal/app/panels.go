@@ -333,9 +333,9 @@ func (m model) issueLines(height, width int) []string {
 			prefix = "▸ "
 		}
 		if m.markedIDs[row.Issue.ID] {
-			prefix += "[x] "
+			prefix += "✓ "
 		} else {
-			prefix += "[ ] "
+			prefix += "  "
 		}
 		prefix += branch(row)
 		if row.HasChildren {

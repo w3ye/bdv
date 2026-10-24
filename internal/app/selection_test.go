@@ -111,7 +111,7 @@ func TestMarkRenderingKeepsCursorAndCountsHiddenMarks(t *testing.T) {
 	m = markCursor(m)
 	m = navigate(navigate(m, "z"), "j")
 	lines := m.issueLines(10, 40)
-	if !strings.Contains(ansi.Strip(lines[0]), "  [x]") || !strings.Contains(ansi.Strip(lines[1]), "▸ [ ]") {
+	if !strings.HasPrefix(ansi.Strip(lines[0]), "  ✓ ") || !strings.HasPrefix(ansi.Strip(lines[1]), "▸   ") {
 		t.Fatalf("marks and cursor are not distinct: %v", lines)
 	}
 	if !strings.Contains(ansi.Strip(m.View()), "2 marked") {
