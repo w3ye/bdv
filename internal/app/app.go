@@ -128,8 +128,8 @@ func (f issueFilter) name() string {
 	}
 }
 
-// matches reports individual raw-status membership for the explicit status
-// projections. filterOpenTrees is tree-scoped instead (see openTreeScope),
+// matches reports whether an issue qualifies its tree for a status filter.
+// filterOpenTrees matches roots only instead (see openTreeScope),
 // so callers must not route it through here.
 func (f issueFilter) matches(issue beads.Issue) bool {
 	switch f {
@@ -156,7 +156,7 @@ func (m *model) filterAdmits(issue beads.Issue) bool {
 	if m.filter == filterOpenTrees {
 		return openTreeMembership(m.fullRows)[issue.ID]
 	}
-	return m.filter.matches(issue)
+	return matchingTreeMembership(m.fullRows, m.filter.matches)[issue.ID]
 }
 
 type model struct {
@@ -1111,7 +1111,8 @@ func (m *model) rebuildRows() {
 		// source: focusing an open descendant cannot rescue a non-open root.
 		m.scopeRows = openTreeScope(m.fullRows, source)
 	default:
-		m.scopeRows = filterTree(source, m.filter.matches)
+		eligible := matchingTreeMembership(m.fullRows, m.filter.matches)
+		m.scopeRows = filterTree(source, func(issue beads.Issue) bool { return eligible[issue.ID] })
 	}
 	m.rows = projectTree(m.scopeRows, m.collapseScope())
 }

@@ -212,6 +212,27 @@ func revealedTreeScope(full, members []treeRow) []treeRow {
 	return filterTree(full, func(issue beads.Issue) bool { return eligible[issue.ID] })
 }
 
+// matchingTreeMembership retains complete normalized top-level trees when any
+// member matches. Missing parents and cycles use buildTree's normalized edges.
+func matchingTreeMembership(source []treeRow, match func(beads.Issue) bool) map[string]bool {
+	eligible := make(map[string]bool, len(source))
+	for start := 0; start < len(source); {
+		end := start + 1
+		matched := match(source[start].Issue)
+		for end < len(source) && source[end].Depth != 0 {
+			matched = matched || match(source[end].Issue)
+			end++
+		}
+		if matched {
+			for _, row := range source[start:end] {
+				eligible[row.Issue.ID] = true
+			}
+		}
+		start = end
+	}
+	return eligible
+}
+
 // openTreeMembership marks every issue whose depth-zero root has raw status
 // open. Each qualifying root's contiguous descendant range is eligible at
 // every depth, whatever its own status; other trees contribute nothing.

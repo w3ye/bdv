@@ -71,8 +71,8 @@ func TestFilterDefaultProjectionAndRawStatusModes(t *testing.T) {
 		filter issueFilter
 		ids    []string
 	}{
-		{filterOpen, []string{"blocked-open", "bug", "epic", "deep", "deep-child", "other"}},
-		{filterBlocked, []string{"blocked-epic", "hidden"}},
+		{filterOpen, []string{"blocked-epic", "blocked-open", "bug", "epic", "hidden", "deep", "deep-child", "other"}},
+		{filterBlocked, []string{"blocked-epic", "blocked-open", "epic", "hidden", "deep", "deep-child", "other"}},
 		{filterClosed, []string{"closed-feature"}},
 		{filterInProgress, []string{"doing"}},
 		{filterAll, []string{"blocked-epic", "blocked-open", "bug", "closed-feature", "deferred", "doing", "epic", "hidden", "deep", "deep-child", "other"}},
@@ -85,8 +85,37 @@ func TestFilterDefaultProjectionAndRawStatusModes(t *testing.T) {
 		}
 	}
 	m.setFilter(filterOpen)
-	if m.scopeRows[3].Issue.Parent != "hidden" || !strings.Contains(m.View(), "open (6)") {
+	if m.scopeRows[5].Issue.Parent != "hidden" || !strings.Contains(m.View(), "open (8)") {
 		t.Fatal("all-open projection lost raw parent or filter indicator")
+	}
+}
+
+func TestStatusTreeMembershipRefreshAndFocus(t *testing.T) {
+	for _, status := range []string{"open", "blocked", "closed", "in_progress"} {
+		t.Run(status, func(t *testing.T) {
+			issues := []beads.Issue{
+				{ID: "root", Status: "deferred"},
+				{ID: "branch", Parent: "root", Status: "deferred"},
+				{ID: "match", Parent: "branch", Status: status},
+				{ID: "sibling", Parent: "root", Status: "deferred"},
+				{ID: "unrelated", Status: "deferred"},
+			}
+			m := filteredModel(issues)
+			filters := map[string]issueFilter{"open": filterOpen, "blocked": filterBlocked, "closed": filterClosed, "in_progress": filterInProgress}
+			m.setFilter(filters[status])
+			assertFilterIDs(t, m.rows, "root", "branch", "match", "sibling")
+			m.selectScopedIssue("sibling")
+			m = navigate(m, "w")
+			assertFilterIDs(t, m.rows, "sibling") // match can be outside explicit focus
+			issues[2].Status = "deferred"
+			m.reconcileIssues(issues)
+			assertFilterIDs(t, m.rows) // removing the last match excludes the whole tree
+			issues[2].Status = status
+			m.reconcileIssues(issues)
+			assertFilterIDs(t, m.rows, "sibling")
+			m = navigate(m, "w")
+			assertFilterIDs(t, m.rows, "root", "branch", "match", "sibling")
+		})
 	}
 }
 
@@ -125,7 +154,7 @@ func TestFilterReloadFocusCollapseAndSearch(t *testing.T) {
 	m = navigate(m, "w") // exit focus without revealing c over b's full-scope collapse
 	assertFilterIDs(t, m.rows, "a", "b")
 	m.setFilter(filterClosed)
-	assertFilterIDs(t, m.rows, "b", "d")
+	assertFilterIDs(t, m.rows, "a", "b", "d")
 	if m.selectedID() != "b" || !m.collapsed[""]["b"] {
 		t.Fatal("filter change did not reconcile selection or preserve dormant collapse state")
 	}
@@ -147,29 +176,31 @@ func TestFilterReloadFocusCollapseAndSearch(t *testing.T) {
 	}
 }
 
-func TestFilterParentJumpExplicitlyRevealsHiddenParent(t *testing.T) {
+func TestFilterParentJumpRetainsStatusTreeContext(t *testing.T) {
 	m := filteredModel([]beads.Issue{
 		{ID: "a", IssueType: "epic", Status: "closed"},
 		{ID: "b", Parent: "a", IssueType: "task", Status: "open"},
 		{ID: "c", Parent: "b", IssueType: "task", Status: "open"},
 	})
-	// The closed root excludes the whole tree from the default projection, so
-	// the individual-status open view is what leaves the parent reachable.
+	// The default excludes this tree, but an open descendant qualifies the
+	// entire tree for the explicit status filter.
 	assertFilterIDs(t, m.rows)
 	m.setFilter(filterOpen)
+	m.selectScopedIssue("b")
 	m = navigate(m, "p")
-	if m.selectedID() != "b" || m.filter != filterOpen || !strings.Contains(strings.ToLower(m.feedback), "filter") {
-		t.Fatalf("p must explain the excluded parent without changing filter: %q", m.feedback)
+	if m.selectedID() != "a" || m.filter != filterOpen {
+		t.Fatal("p did not select the retained parent within the status filter")
 	}
+	m.selectScopedIssue("b")
 	m = navigate(m, "@")
-	if m.selectedID() != "a" || m.filter != filterAll || !strings.Contains(m.feedback, "Showing all issues") {
-		t.Fatal("@ did not explicitly reveal the filtered-out real parent")
+	if m.selectedID() != "a" || m.filter != filterOpen {
+		t.Fatal("@ changed the filter for an admitted parent")
 	}
-	m.setFilter(filterOpen)
+	m.selectScopedIssue("b")
 	m = navigate(m, "w")
 	m = navigate(m, "@")
-	if m.focusRootID != "" || m.selectedID() != "a" || m.filter != filterAll || !strings.Contains(m.feedback, "Showing all issues") {
-		t.Fatal("focused @ did not reveal the parent outside both focus and filter")
+	if m.focusRootID != "" || m.selectedID() != "a" || m.filter != filterOpen {
+		t.Fatal("focused @ did not leave focus while retaining the status filter")
 	}
 }
 
@@ -182,7 +213,6 @@ func TestFilterShowParentScopeAndFeedback(t *testing.T) {
 		{"none selected", "", "", "selected", nil},
 		{"no parent", "root", "", "no parent", []beads.Issue{{ID: "root", Status: "open"}}},
 		{"missing", "child", "", "missing", []beads.Issue{{ID: "child", Parent: "missing", Status: "open"}}},
-		{"filtered", "child", "", "filter", []beads.Issue{{ID: "root", Status: "closed"}, {ID: "child", Parent: "root", Status: "open"}}},
 		{"outside focus", "child", "child", "focus", []beads.Issue{{ID: "root", Status: "open"}, {ID: "child", Parent: "root", Status: "open"}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -270,7 +300,7 @@ func TestFilterRevealTreeSearchCollapseAndFocus(t *testing.T) {
 	if m.focusRootID != "deferred" || strings.Contains(m.View(), "tree root") {
 		t.Fatal("focus did not replace reveal")
 	}
-	assertFilterIDs(t, m.rows) // underlying open filter applies again
+	assertFilterIDs(t, m.rows, "deferred") // its global tree still contains an open match
 	m = navigate(m, "w")
 	if !m.collapsed[""]["outside"] {
 		t.Fatal("reveal lost unrelated collapse")
@@ -556,8 +586,8 @@ func TestRealBDFilterProjectionProgram(t *testing.T) {
 		t.Fatal("open child under closed root not selectable in fo")
 	}
 	m = send('p')
-	if m.selectedID() != child || m.filter != filterOpen || !strings.Contains(strings.ToLower(m.feedback), "filter") {
-		t.Fatal("terminal p escaped open filter")
+	if m.selectedID() != parent || m.filter != filterOpen {
+		t.Fatal("terminal p failed to select the retained parent")
 	}
 	m = send('P')
 	assertFilterIDs(t, m.rows, parent, child)
@@ -566,7 +596,7 @@ func TestRealBDFilterProjectionProgram(t *testing.T) {
 	}
 	m = send('f')
 	m = send('o')
-	if m.treeRootID != "" || m.rowContains(parent) || !m.rowContains(openRoot) {
+	if m.treeRootID != "" || !m.rowContains(parent) || !m.rowContains(openRoot) {
 		t.Fatal("terminal same-filter choice did not clear reveal")
 	}
 	m = send('g')

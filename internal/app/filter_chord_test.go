@@ -146,9 +146,7 @@ func TestFilterChordClearsRevealEvenForSameFilter(t *testing.T) {
 			if m.treeRootID != "" || m.filter != tc.filter || !m.rowContains("outside") {
 				t.Fatal("same-filter choice failed to clear reveal")
 			}
-			if tc.filter != filterAll && m.rowContains("root") {
-				t.Fatal("cleared reveal still bypasses status filter")
-			}
+			assertFilterIDs(t, m.rows, "outside", "root", "child")
 		})
 	}
 }

@@ -692,9 +692,9 @@ func TestWatchReprojectsEveryFilterInFullAndFocusedViews(t *testing.T) {
 	}{
 		{filterOpenTrees, []string{"root", "a", "b", "c", "d", "new"}},
 		{filterAll, []string{"root", "a", "b", "c", "d", "new"}},
-		{filterBlocked, []string{"c"}},
-		{filterClosed, []string{"a", "d"}},
-		{filterInProgress, []string{"new"}},
+		{filterBlocked, []string{"root", "a", "b", "c", "d", "new"}},
+		{filterClosed, []string{"root", "a", "b", "c", "d", "new"}},
+		{filterInProgress, []string{"root", "a", "b", "c", "d", "new"}},
 	} {
 		for _, focused := range []bool{false, true} {
 			name := tc.filter.name()
@@ -749,7 +749,7 @@ func TestWatchInFlightReadUsesCurrentScope(t *testing.T) {
 	m.setFilter(filterBlocked)
 	updated, _ := m.Update(load())
 	m = updated.(model)
-	assertFilterIDs(t, m.rows, "new", "outside")
+	assertFilterIDs(t, m.rows, "outside", "root", "new")
 	if m.focusRootID != "" || !m.watchEnabled || !m.watchTickPending || m.watchGeneration != generation || m.watchTickID != tickID {
 		t.Fatal("scope change canceled or duplicated the active full-project watch")
 	}
@@ -941,9 +941,10 @@ func TestExplicitWatchTogglePreservesFilterFocusAndManualReload(t *testing.T) {
 	m = navigate(m, "k")
 	m = navigate(m, "w")
 	m.setFilter(filterBlocked)
-	if m.focusRootID != "root" || m.watchEnabled || m.selectedID() != "child" || !strings.Contains(m.View(), "watch off") {
+	if m.focusRootID != "root" || m.watchEnabled || m.selectedID() != "root" || !strings.Contains(m.View(), "watch off") {
 		t.Fatalf("focus/filter unexpectedly started watch: %s", m.View())
 	}
+	m = navigate(m, "j") // select child; the nonmatching root remains visible
 	m = navigate(m, "W")
 	if !m.watchEnabled || !m.watchTickPending || !strings.Contains(m.View(), "watch on") {
 		t.Fatalf("W did not enable watch in filtered focus: %s", m.View())
@@ -970,7 +971,7 @@ func TestExplicitWatchTogglePreservesFilterFocusAndManualReload(t *testing.T) {
 	m.loader = loaderFunc(func(context.Context) ([]beads.Issue, error) { return changed, nil })
 	updated, cmd := m.Update(watchTickMsg{generation: m.watchGeneration, id: m.watchTickID})
 	m = updated.(model)
-	if cmd != nil || m.selectedIssue().Title != "Before" || len(m.rows) != 2 {
+	if cmd != nil || m.selectedIssue().Title != "Before" || len(m.rows) != 3 {
 		t.Fatal("watch-off view changed without a manual reload")
 	}
 	updated, cmd = m.Update(statusKey("r"))
@@ -981,7 +982,7 @@ func TestExplicitWatchTogglePreservesFilterFocusAndManualReload(t *testing.T) {
 	batch := cmd().(tea.BatchMsg)
 	updated, _ = m.Update(batch[0]())
 	m = updated.(model)
-	if m.selectedID() != "child" || m.selectedIssue().Title != "After" || m.focusRootID != "" || len(m.rows) != 3 || m.watchEnabled || m.watchTickPending {
+	if m.selectedID() != "child" || m.selectedIssue().Title != "After" || m.focusRootID != "" || len(m.rows) != 4 || m.watchEnabled || m.watchTickPending {
 		t.Fatalf("manual r failed to reconcile filtered view without restarting watch: %s", m.View())
 	}
 }

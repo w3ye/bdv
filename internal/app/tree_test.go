@@ -104,8 +104,8 @@ func TestBuildTreeSiblingOrderingPriorityThenCreation(t *testing.T) {
 	assertTreeShape(t, buildTree(issues), want)
 }
 
-// Promoted descendants join the same sibling ordering as roots and nested
-// siblings when a filter hides their parents.
+// Status filtering preserves hierarchy and sibling ordering even when only
+// descendants match the selected status.
 func TestFilterProjectionSiblingOrdering(t *testing.T) {
 	m := filteredModel([]beads.Issue{
 		{ID: "hidden-parent", IssueType: "epic", Status: "closed"},
@@ -119,14 +119,15 @@ func TestFilterProjectionSiblingOrdering(t *testing.T) {
 	})
 	m.setFilter(filterOpen)
 	assertTreeShape(t, m.scopeRows, []treeShape{
-		{"promoted-new", 0, nil, false},
-		{"promoted-old", 0, nil, false},
-		{"parent", 0, nil, true}, // missing priority after known priorities
+		{"hidden-parent", 0, nil, false},
+		{"promoted-new", 1, []bool{true}, false},
+		{"promoted-old", 1, []bool{true}, true},
+		{"parent", 0, nil, true},
 		{"child-high", 1, []bool{false}, false},
 		{"child-low", 1, []bool{false}, true},
 	})
-	if m.scopeRows[0].Issue.Parent != "hidden-parent" {
-		t.Fatal("projection changed the real parent of a promoted issue")
+	if m.scopeRows[1].Issue.Parent != "hidden-parent" {
+		t.Fatal("projection changed the real parent of a matching issue")
 	}
 }
 
