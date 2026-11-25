@@ -94,7 +94,7 @@ publish() (
     trap cleanup EXIT
     trap 'exit 1' HUP INT TERM
     build_tmp=$(mktemp "$release_dir/.build.XXXXXXXX")
-    go build -C "$checkout" -o "$build_tmp" ./cmd/bdv
+    GOOS=${target%-*} GOARCH=${target#*-} go build -C "$checkout" -o "$build_tmp" ./cmd/bdv
     digest=$(sha256 "$build_tmp")
     valid_digest "$digest" || { error 'cannot hash built executable'; exit 1; }
     artifact=bdv-$target-$digest

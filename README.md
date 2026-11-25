@@ -43,6 +43,8 @@ Parent rows show `▾` when expanded and `▸` when collapsed; leaves show no br
 
 ### Marking and focusing multiple issues
 
+Ephemeral issues (wisps) are intentionally excluded from the loaded issue list, including the `all` filter.
+
 - **Space** marks the cursor issue and all descendants in the normalized parent tree, including collapsed or filter-hidden descendants. Navigate to another branch and press Space to add it. Marked items show `✓`; unmarked items show no marker. The cursor has a separate `▸` indicator. The heading counts all marked IDs, including hidden ones.
 - Space on a fully marked branch clears that branch. Space on a partially marked branch marks every current member. Space on a leaf toggles only that leaf, so you can exclude it from a marked branch.
 - **`w`** focuses the marked IDs together; press `w` again to exit without clearing marks. The active filter still applies. Unmarked ancestors are omitted and matching marked descendants are promoted; deliberately unmarked descendants stay excluded. With no marks, `w` focuses the cursor issue's current subtree instead.
@@ -50,11 +52,26 @@ Parent rows show `▾` when expanded and `▸` when collapsed; leaves show no br
 - Marked focus takes its own snapshot when entered. Changing marks while focused affects the next focus entry, not the current scope. Refresh keeps surviving focused members; losing every member exits focus with feedback. Filter-hidden members remain in the snapshot. The no-mark subtree focus instead follows current descendants and exits if its root disappears.
 - Marking and focusing do not write to `bd`. Edit, labels, status and delete still target only the cursor issue, not all marks. Space in a text field remains literal input.
 
+### Cycling between List and Focused views
+
+**Tab** switches between the saved **List** and **Focused** workspaces. The heading identifies the active workspace. Before the first `w`, Tab explains how to establish focus without changing the view.
+
+Each workspace retains its filter, selected issue, Issues and Details scroll, confirmed search, collapsed branches and tree reveal. Returning to List restores its prior filter, including the startup `open trees` default. Tab resumes the retained focused snapshot even if marks have since changed; `w` from List deliberately creates a new focus from the current marks or cursor. As before, `w` exits active focus while keeping the current issue selected where the restored List filter admits it; use Tab to restore List's previous selection and scroll instead.
+
+`P` and filter changes affect only the active workspace. A Focused workspace can temporarily show a revealed tree or an unfocused filter without changing the saved List. Marks and uppercase `W` live-refresh preference are shared across workspaces; switching views does not start another loader or watcher. Deleted IDs are pruned on refresh, and surviving selections are restored by ID. Losing the entire focused membership returns to List; a focus merely hidden by its filter remains resumable. These workspaces last only for the current session. Tab cannot switch views through a search prompt, dialog, editor or pending chord.
+
 `p` selects the issue's real parent **without changing the filter or leaving focus**. It expands collapsed ancestors when needed. If the parent is filtered out, outside focus, missing, or nonexistent, the footer explains why selection stays put. Use `@` instead when you want to leave focus or switch to `all` to reach a hidden parent.
 
 `P` reveals the **complete tree of the highest parent**, including every status and issue type, selects its root, and expands its branches. The heading shows `tree <root-id>`. Missing parents and cycles use the same normalized roots as the ordinary tree. Reveal clears focus and persists across manual/watch refreshes, recomputing membership after reparenting; deleting the revealed root exits with feedback. Choosing any `f` filter (even the current one) or toggling `w` clears reveal. Search, Details, status editing, and collapse work inside the revealed tree; unrelated collapsed branches are preserved. Press `P` again to return to the root. In the default `open trees` view, `p` navigates to an already-visible parent and `P` re-anchors and expands its tree.
 
 ### Keyboard modes and controls
+
+In normal mode, `j`/`k` select the next/previous issue, `gg` selects the first,
+and `G` selects the last. `d`/`u` scroll **Details** by half its visible height
+without moving the issue selection or Issues viewport. Scrolling stops at the
+last full viewport; selecting another issue resets Details to the top. Reloading
+the same issue preserves its position where possible. Hidden Details retain
+their position until the panel is visible again.
 
 Run `bdv --help` for the complete, grouped key catalog; the same catalog supplies normal-mode and modal footers. **Normal** owns navigation, search initiation, issue actions and watch/filter controls. **Search** owns its query until Enter or Esc. **Metadata**, **Labels**, **Delete**, and the unfocused **Creation** form own their modal keys; a focused creation field owns text editing instead. The one-second **Status** and **Filter** chords own the next key and cancel on an unrelated key. The external **Editor** owns keyboard input until it exits. Ctrl+C quits in bdv-owned modes except while the palette is open; while an external editor runs its own keys take precedence. All other normal shortcuts are suppressed while another mode is active. Printable characters in search, label, delete and focused creation fields are literal input, even when they are normal-mode shortcuts. Mouse hover selects a visible Issues row and targets `z` if your terminal forwards mouse-motion events; leaving Issues rows (including borders, blank rows, footer or Details) clears the target. Keyboard navigation, refresh and resize also clear it.
 
@@ -70,7 +87,7 @@ Focus (`w`) intersects the marked snapshot or fallback cursor subtree with the a
 
 ### Issue creation form
 
-Press `n` in normal mode to open the task creation form. The eight unique field hints are `I` ID, `T` title, `D` Markdown description, `P` priority, `S` status, `L` labels, `A` parent and `E` dependencies (prerequisites). From the unfocused form, type a hint to edit its field; letters typed while editing are text, not commands. Left/Right, Home/End, Backspace and Delete edit text. `Enter` or `Esc` leaves a focused field. In the description, `Ctrl+O` inserts a newline while `Enter` still leaves the field. From the unfocused form, `Esc` cancels; `Enter` validates, then creates the issue asynchronously. The form stays open during the write and cannot submit a second time. After a successful reload, the form closes and selects the new issue by the ID returned by `bd`; if it is outside the focused scope, bdv returns to the full tree to reveal it. New issues are not automatically added to marks or a marked-focus snapshot.
+Press `n` in normal mode to open the task creation form. The eight unique field hints are `I` ID, `T` title, `D` Markdown description, `P` priority, `S` status, `L` labels, `A` parent and `E` dependencies (prerequisites). From the unfocused form, type a hint to edit its field; letters typed while editing are text, not commands. Left/Right, Home/End, Backspace and Delete edit text. `Enter` or `Esc` leaves a focused field. In the description, `Ctrl+O` inserts a newline while `Enter` still leaves the field. From the unfocused form, `Esc` cancels; `Enter` validates, then creates the issue asynchronously. The form stays open during the write and cannot submit a second time. After a successful reload, the form closes and selects the new issue by the ID returned by `bd` when it belongs to the active view, expanding collapsed ancestors if needed. Otherwise the current filter, focus/reveal and selection remain intact, and the footer reports the saved ID as outside the current view. New issues are not automatically added to marks or a marked-focus snapshot.
 
 Title is required; ID, priority and other fields are optional. A blank ID asks `bd` to generate one (with a parent, typically a dotted child ID); the returned ID is displayed after creation. Priority accepts `0`–`4`, status accepts `open`, `in_progress`, `blocked`, `deferred` or `closed`, and labels/dependencies are comma-separated. ID, parent and prerequisite IDs cannot contain whitespace, commas or colons. Blank priority leaves the bd default in place. `E` names **existing issues that block the new issue**: the new issue depends on them, not the reverse. Invalid entries are marked on the form before any write; correct the field and press `Enter` again from the unfocused form.
 
@@ -123,6 +140,7 @@ If the editor exits with a nonzero code, the document is malformed, or `bd updat
 
 ## Troubleshooting
 
+- **Published changes do not appear / old controls still run:** check `type -a bdv` and `command -v bdv`. In this user's setup, the old native binary at `~/go/bin/bdv` precedes the current launcher at `~/.local/bin/bdv` on `PATH`. That direct binary bypasses release checks. Run `~/.local/bin/bdv /path/to/project` to use the launcher explicitly, or put `~/.local/bin` before `~/go/bin` in your shell's `PATH` and clear its command cache (`rehash` in zsh, `hash -r` in bash). Publishing updates the launcher's release source, not an older direct binary elsewhere on `PATH`.
 - **`bd` executable not found / project not found:** install `bd` and check `bd --version`; run `bd where` from the intended directory, initialize one with `bd init` if needed, then press `r` in bdv. A standalone `bdv` binary does **not** include `bd`.
 - **Blank project or unexpectedly missing rows:** verify the chosen directory (`bdv /path/to/project`) and `bd list --all` there; press `r` outside focus, use `f` then `a` to show all statuses, or exit focus with `w` to inspect the whole tree. Search highlights results but does not hide rows.
 - **Icons look wrong / text is clipped:** choose a Nerd Font in the terminal, verify UTF-8 and color support, and enlarge the terminal. This repository cannot validate the appearance of your physical font.

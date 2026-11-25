@@ -36,6 +36,7 @@ var normalBindings = []Binding{
 	{"u", "details up", "Navigate", "details-up"},
 	{"z", "branch (hover/selected)", "Navigate", "branch"},
 	{"w", "focus marks/cursor on/off", "Navigate", "focus"},
+	{"tab", "cycle List/Focused views", "Navigate", "cycle-view"},
 	{" ", "Space: mark/unmark branch", "Navigate", "mark"},
 	{"@", "parent", "Navigate", "parent"},
 	{"p", "show parent", "Navigate", "show-parent"},

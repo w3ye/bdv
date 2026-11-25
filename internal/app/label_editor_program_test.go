@@ -95,24 +95,26 @@ func exerciseLabelProgram(t *testing.T, loader Loader, id string) model {
 			t.Fatal("TUI did not decode label input")
 		}
 	}
-	var result model
 	select {
-	case result = <-saved:
+	case <-saved:
 	case <-ctx.Done():
 		t.Fatal("TUI label save did not refresh")
-	}
-	labels := result.selectedIssue().Labels
-	if result.selectedID() != id || len(labels) != 2 || !slices.Contains(labels, "old") || !slices.Contains(labels, "new") ||
-		!strings.Contains(strings.Join(result.detailContent(50), "\n"), "Labels: "+labelDisplay(labels)) {
-		t.Fatalf("TUI lost selected issue or rendered labels: id=%q labels=%v", result.selectedID(), labels)
 	}
 	if _, err := writer.Write([]byte{'q'}); err != nil {
 		t.Fatal(err)
 	}
+	var result model
 	select {
-	case <-done:
+	case final := <-done:
+		result = final.(labelProgram).model
 	case <-ctx.Done():
 		t.Fatal("TUI did not quit after label save")
+	}
+	// Model copies share the render cache; inspect it only after Run has stopped.
+	labels := result.selectedIssue().Labels
+	if result.selectedID() != id || len(labels) != 2 || !slices.Contains(labels, "old") || !slices.Contains(labels, "new") ||
+		!strings.Contains(strings.Join(result.detailContent(50), "\n"), "Labels: "+labelDisplay(labels)) {
+		t.Fatalf("TUI lost selected issue or rendered labels: id=%q labels=%v", result.selectedID(), labels)
 	}
 	return result
 }

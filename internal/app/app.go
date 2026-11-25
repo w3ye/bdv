@@ -203,6 +203,9 @@ type model struct {
 	treeRootID          string
 	focusReturnScroll   int
 	focusReturnTopID    string
+	focusedView         bool
+	listView            *viewState
+	retainedFocus       *viewState
 	selected            int
 	hoveredID           string
 	scroll              int
@@ -506,10 +509,17 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		action := normalAction
-		if action == "status" {
-			if m.statusPending {
+		if m.statusPending {
+			// Status writes leave navigation available, but must finish before
+			// another write can acquire the shared watcher pause.
+			switch action {
+			case "status", "create", "labels", "delete", "edit":
 				return m, nil
 			}
+		} else if action != "" {
+			m.statusMessage = ""
+		}
+		if action == "status" {
 			return m, m.armStatusChord()
 		}
 		if action == "filter" {
@@ -600,6 +610,8 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.selectRow(len(m.rows) - 1)
 		case "focus":
 			m.toggleFocus()
+		case "cycle-view":
+			m.cycleView()
 		case "mark":
 			m.toggleMarks()
 		case "watch":
@@ -825,6 +837,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			return m, nil
 		}
 		m.loading, m.err = false, msg.err
+		if msg.err != nil && !m.statusPending && m.statusReloadID == "" {
+			m.statusMessage = ""
+		}
 		if msg.err == nil {
 			m.hasLoaded = true
 			m.reconcileIssues(msg.issues)
@@ -850,10 +865,12 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			if m.labelsReloadID != "" {
 				id := m.labelsReloadID
 				found := false
+				visible := false
 				for i := range m.issues {
 					if m.issues[i].ID != id {
 						continue
 					}
+					found = true
 					if m.focusActive() && !m.rowContains(id) {
 						m.exitFocus(id)
 					}
@@ -862,7 +879,7 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						if m.rows[row].Issue.ID == id {
 							m.selected = row
 							m.ensureSelectedVisible()
-							found = true
+							visible = true
 							break
 						}
 					}
@@ -874,6 +891,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 					m.labelsReloadID = ""
 					m.labelsError = ""
 					m.feedback = "Labels updated for " + printable(id) + "."
+					if !visible {
+						m.feedback += " Issue is outside the current view."
+					}
 				} else {
 					m.labelsError = "Updated issue " + printable(id) + " is not in the refreshed list. Enter retries reload; Esc closes."
 					m.labelsReloadID = ""
@@ -883,9 +903,6 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 				id := m.creationReloadID
 				for i := range m.issues {
 					if m.issues[i].ID == id {
-						if m.focusActive() && !m.rowContains(id) {
-							m.exitFocus(id)
-						}
 						m.revealIssue(id)
 						if row := visibleTreeIndex(m.scopeRows, m.rows, id); row >= 0 {
 							m.selected = row
@@ -898,6 +915,9 @@ func (m model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 						m.creationCreatedID = ""
 						m.creationError = ""
 						m.feedback = "Issue " + printable(id) + " created."
+						if !m.rowContains(id) {
+							m.feedback += " Issue is outside the current view."
+						}
 						break
 					}
 				}
@@ -1028,6 +1048,7 @@ func (m *model) finishEdit(err error) {
 // reconcileIssues rebuilds the current scope from a fresh successful issue
 // set, preserving selection and viewport by issue ID rather than row index.
 func (m *model) reconcileIssues(issues []beads.Issue) {
+	hadFocus := m.focusActive()
 	m.hoveredID = ""
 	selectedID, detailsScroll := m.selectedID(), m.detailsScroll
 	topID := ""
@@ -1037,6 +1058,24 @@ func (m *model) reconcileIssues(issues []beads.Issue) {
 	m.issues = issues
 	m.restoreSearchBranches()
 	m.rebuildRows()
+	m.reconcileSavedViews()
+	if hadFocus && !m.focusActive() && m.focusedView && m.listView != nil {
+		message, _, _ := strings.Cut(m.feedback, "; showing ")
+		m.focusedView, m.retainedFocus = false, nil
+		m.restoreView(m.listView)
+		scope := m.filter.name()
+		if m.treeRootID != "" {
+			scope = "tree " + printable(m.treeRootID)
+		}
+		message += "; showing " + scope + "."
+		m.feedback = message
+		if m.searching {
+			m.searchOriginID, m.searchOriginTopID = m.selectedID(), ""
+			m.searchOriginScroll, m.searchOriginDetails = m.scroll, m.detailsScroll
+			m.searchScopeFeedback = message
+		}
+		return
+	}
 	if selectedID != "" && !m.searching {
 		m.revealIssue(selectedID)
 	}
@@ -1248,7 +1287,25 @@ func (m *model) toggleFocus() {
 		return
 	}
 	// A full-project read remains valid after changing the visible scope.
+	previousID := m.selectedID()
 	m.restoreSearchBranches()
+	if !m.focusedView {
+		m.listView = m.captureView()
+		m.focusedView = true
+		// Keep dormant per-focus collapse choices when w deliberately takes a
+		// new snapshot; the List workspace's full-tree choices remain isolated.
+		if m.retainedFocus != nil {
+			if m.collapsed == nil {
+				m.collapsed = make(map[string]map[string]bool)
+			}
+			for scope, ids := range cloneCollapse(m.retainedFocus.collapsed) {
+				if scope != "" {
+					m.collapsed[scope] = ids
+				}
+			}
+			m.snapshotCollapsed = cloneCollapse(m.retainedFocus.snapshotCollapsed)
+		}
+	}
 	m.treeRootID = ""
 	if len(m.markedIDs) > 0 {
 		m.snapshotFocus()
@@ -1261,12 +1318,27 @@ func (m *model) toggleFocus() {
 	}
 	m.rebuildRows()
 	m.selected, m.scroll = 0, 0
+	if m.selectedID() != previousID {
+		m.detailsScroll = 0
+	}
+	m.clampDetailsScroll()
 	m.feedback = ""
 }
 
 // exitFocus keeps the current issue (or the requested parent) selected and
 // preserves its screen position when the original viewport cannot be reused.
 func (m *model) exitFocus(selectedID string) {
+	if m.focusedView && m.listView != nil {
+		previousID, details := m.selectedID(), m.detailsScroll
+		m.retainedFocus = m.captureView()
+		m.focusedView = false
+		m.restoreViewSelecting(m.listView, selectedID)
+		if m.selectedID() == selectedID && previousID == selectedID {
+			m.detailsScroll = details
+		}
+		m.clampDetailsScroll()
+		return
+	}
 	offset := m.selected - m.visibleIssueStart()
 	previousID, rootID := m.selectedID(), m.focusRootID
 	markedFocus := m.focusIDs != nil
@@ -1656,6 +1728,13 @@ func (m *model) jumpToParent() {
 		}
 		if m.focusActive() && !m.rowContains(parent) {
 			m.exitFocus(parent)
+			// List owns its own filter/reveal, which may exclude a parent that
+			// the outgoing focused workspace admitted.
+			if !m.rowContains(parent) {
+				m.setFilter(filterAll)
+				m.selectScopedIssue(parent)
+				hidden = true
+			}
 		} else {
 			m.selectScopedIssue(parent)
 		}

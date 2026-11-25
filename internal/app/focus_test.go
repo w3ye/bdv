@@ -49,7 +49,7 @@ func TestMarkedFocusProjectsExactMembershipBeforeFiltering(t *testing.T) {
 	}
 	assertMarked(t, m, "a", "d", "y")
 	m = navigate(m, "w")
-	assertFilterIDs(t, m.rows, "a", "d", "y")
+	assertFilterIDs(t, m.rows, "a", "d") // restored List filter still excludes y's closed-root tree
 	if !strings.Contains(m.View(), "FOCUS 3 issues") {
 		t.Fatal("marked focus heading must count snapshot members")
 	}

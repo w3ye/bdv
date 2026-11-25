@@ -9,7 +9,10 @@ import (
 )
 
 // metadataLines prepares the selected issue's flyover without terminal geometry or IO.
-// all is the complete (unfiltered) issue list; shown may be a richer bd Show row.
+// all is the complete (unfiltered) issue list; shown is a successful bd Show row.
+// Show requests all dependents: its relationships replace List's snapshot even
+// when empty arrays are omitted. Optional audit fields and related issue stubs
+// can still be sparse and use List metadata as a fallback.
 func metadataLines(selected beads.Issue, all []beads.Issue, shown *beads.Issue) []string {
 	byID := make(map[string]*beads.Issue, len(all))
 	for i := range all {
@@ -28,11 +31,15 @@ func metadataLines(selected beads.Issue, all []beads.Issue, shown *beads.Issue) 
 	outgoing := make(map[string]beads.Issue)
 	incoming := make(map[string]beads.Issue)
 	parent := issue.Parent
+	var parentIssue *beads.Issue
 	addEdges := func(edges []beads.Edge) {
 		for _, edge := range edges {
 			if edge.IssueID == selected.ID {
 				if edge.Type == "parent-child" && parent == "" && edge.DependsOnID != "" {
 					parent = edge.DependsOnID
+				}
+				if edge.Type == "parent-child" && edge.DependsOnID == parent && edge.RelatedIssue != nil && edge.RelatedIssue.ID == parent {
+					parentIssue = edge.RelatedIssue
 				}
 				if edge.Type == "blocks" && edge.DependsOnID != "" {
 					addRelation(outgoing, edge.DependsOnID, edge.RelatedIssue)
@@ -42,24 +49,26 @@ func metadataLines(selected beads.Issue, all []beads.Issue, shown *beads.Issue) 
 			}
 		}
 	}
-	if full := byID[selected.ID]; full != nil {
-		addEdges(full.Dependencies)
-		addEdges(full.Dependents)
-	}
-	addEdges(selected.Dependencies)
-	addEdges(selected.Dependents)
 	if shown != nil {
+		parent = shown.Parent
 		addEdges(shown.Dependencies)
 		addEdges(shown.Dependents)
-	}
-	// List rows supply incoming edges even when Show omits or truncates dependents.
-	for i := range all {
-		if all[i].ID != selected.ID {
-			addEdges(all[i].Dependencies)
+	} else {
+		if full := byID[selected.ID]; full != nil {
+			addEdges(full.Dependencies)
+			addEdges(full.Dependents)
+		}
+		addEdges(selected.Dependencies)
+		addEdges(selected.Dependents)
+		// Without Show, other List rows supply incoming relationships.
+		for i := range all {
+			if all[i].ID != selected.ID {
+				addEdges(all[i].Dependencies)
+			}
 		}
 	}
 
-	lines := []string{"Parent: " + relationName(parent, byID, nil), "Depends on:"}
+	lines := []string{"Parent: " + relationName(parent, byID, parentIssue), "Depends on:"}
 	lines = append(lines, relationLines(outgoing, byID)...)
 	lines = append(lines, "Blocks:")
 	lines = append(lines, relationLines(incoming, byID)...)
@@ -146,14 +155,14 @@ func relationName(id string, byID map[string]*beads.Issue, related *beads.Issue)
 	}
 	full := byID[id]
 	title, status := "", ""
-	if full != nil {
-		title, status = full.Title, full.Status
+	if related != nil {
+		title, status = related.Title, related.Status
 	}
-	if title == "" && related != nil {
-		title = related.Title
+	if title == "" && full != nil {
+		title = full.Title
 	}
-	if status == "" && related != nil {
-		status = related.Status
+	if status == "" && full != nil {
+		status = full.Status
 	}
 	if title == "" && status == "" {
 		return printable(id)

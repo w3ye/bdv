@@ -106,7 +106,7 @@ func (m *model) focusedSource() []treeRow {
 				return focusedRows(m.fullRows, i)
 			}
 		}
-		m.feedback = "Focused issue is no longer in the issue list; showing all issues."
+		m.feedback = "Focused issue is no longer in the issue list; showing " + m.filter.name() + "."
 	} else {
 		return m.fullRows
 	}

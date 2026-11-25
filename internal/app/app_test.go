@@ -32,7 +32,7 @@ func TestLoadStates(t *testing.T) {
 		err    error
 		want   []string
 	}{
-		{name: "loaded", issues: []beads.Issue{{ID: "bdv-1", Title: "First", Status: "open", IssueType: "task"}, {ID: "bdv-2", Title: "Second", Status: "open", IssueType: "task"}}, want: []string{"Issues", "Details", "bdv-1", "First", "bdv-2"}},
+		{name: "loaded", issues: []beads.Issue{{ID: "bdv-1", Title: "First", Status: "open", IssueType: "task"}, {ID: "bdv-2", Title: "Second", Status: "open", IssueType: "task"}}, want: []string{"List", "Details", "bdv-1", "First", "bdv-2"}},
 		{name: "empty", want: []string{"No issues"}},
 		{name: "missing CLI", err: errors.New("bd executable not found"), want: []string{"Could not load issues:", "bd executable not", "Install", "PATH", "Press r to retry."}},
 		{name: "missing project", err: errors.New("no beads project found"), want: []string{"Could not load issues:", "no beads project", "bd init", "Press r to retry."}},
@@ -156,7 +156,7 @@ func TestRetryAfterLoadError(t *testing.T) {
 			updated, _ = updated.Update(msg)
 		}
 	}
-	if !strings.Contains(updated.View(), "Issues") || !strings.Contains(updated.View(), "Details") {
+	if !strings.Contains(updated.View(), "List") || !strings.Contains(updated.View(), "Details") {
 		t.Fatalf("retry did not display loaded panels: %q", updated.View())
 	}
 }
@@ -976,7 +976,7 @@ func TestExplicitWatchTogglePreservesFilterFocusAndManualReload(t *testing.T) {
 	}
 	updated, cmd = m.Update(statusKey("r"))
 	m = updated.(model)
-	if cmd == nil || !m.loadPending || m.watchEnabled || m.watchTickPending || m.filter != filterBlocked {
+	if cmd == nil || !m.loadPending || m.watchEnabled || m.watchTickPending || m.filter != filterAll {
 		t.Fatal("manual r changed watch choice or did not start a reload")
 	}
 	batch := cmd().(tea.BatchMsg)
@@ -1488,13 +1488,20 @@ func TestProgramSearchInteraction(t *testing.T) {
 	ready := make(chan struct{})
 	done := make(chan tea.Model, 1)
 	keys := make(chan string, 1)
+	states := make(chan model, 1)
 	program := tea.NewProgram(navigationProgram{
 		model: legacyModel(context.Background(), loaderFunc(func(context.Context) ([]beads.Issue, error) {
-			return []beads.Issue{{ID: "root", Title: "first"}, {ID: "child", Parent: "root", Title: "jkfm match"}}, nil
+			return []beads.Issue{
+				{ID: "root", Title: "first"},
+				{ID: "child", Parent: "root", Title: "jkfm first match"},
+				{ID: "sibling", Parent: "root", Title: "jkfm second match"},
+			}, nil
 		})),
 		loaded: ready,
 		keys:   keys,
+		states: states,
 	}, tea.WithInput(input), tea.WithOutput(io.Discard), tea.WithoutRenderer(), tea.WithoutSignalHandler())
+	defer program.Kill()
 	go func() {
 		result, _ := program.Run()
 		done <- result
@@ -1504,7 +1511,7 @@ func TestProgramSearchInteraction(t *testing.T) {
 	case <-time.After(2 * time.Second):
 		t.Fatal("interactive program did not load")
 	}
-	for _, key := range []byte("/jkfm\rn\x1bq") {
+	for _, key := range []byte("/jkfm\r][]q") {
 		if _, err := writer.Write([]byte{key}); err != nil {
 			t.Fatal(err)
 		}
@@ -1513,11 +1520,23 @@ func TestProgramSearchInteraction(t *testing.T) {
 		case <-time.After(2 * time.Second):
 			t.Fatalf("program did not process %q", key)
 		}
+		select {
+		case state := <-states:
+			want := "child"
+			if key == ']' {
+				want = "sibling"
+			}
+			if (key == '\r' || key == ']' || key == '[') && state.selectedID() != want {
+				t.Fatalf("search key %q selected %q, want %q", key, state.selectedID(), want)
+			}
+		case <-time.After(2 * time.Second):
+			t.Fatalf("program did not report selection after %q", key)
+		}
 	}
 	select {
 	case result := <-done:
 		m := result.(navigationProgram).model
-		if m.selectedID() != "child" || m.searchQuery != "jkfm" || m.searching {
+		if m.selectedID() != "sibling" || m.searchQuery != "jkfm" || m.searching || m.creationOpen {
 			t.Fatalf("real Bubble Tea input did not confirm and navigate search: %+v", m)
 		}
 	case <-time.After(2 * time.Second):

@@ -106,7 +106,10 @@ func (m model) footerHeight() int {
 
 func (m model) renderPanels() string {
 	issues, details := m.panelLayout()
-	heading := "Issues"
+	heading := "List"
+	if m.focusedView {
+		heading = "Focused"
+	}
 	if len(m.markedIDs) > 0 {
 		heading += fmt.Sprintf(" · %d marked", len(m.markedIDs))
 	}

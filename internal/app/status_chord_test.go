@@ -319,6 +319,14 @@ func TestRealBDStatusChordProgram(t *testing.T) {
 		return await(keys)
 	}
 	state := await(ready)
+	// This smoke verifies status persistence and retained selection. The default
+	// open-root filter correctly hides a standalone issue once it becomes blocked.
+	// Select all through the real keyboard path so that selection remains eligible.
+	send('f')
+	state = send('a')
+	if state.filter != filterAll {
+		t.Fatal("terminal f a did not select the all-issues view")
+	}
 	for i := 0; state.selectedID() != id && i < len(state.rows); i++ {
 		state = send('j')
 	}

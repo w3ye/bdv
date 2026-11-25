@@ -269,8 +269,8 @@ func TestFilterRevealTreeSearchCollapseAndFocus(t *testing.T) {
 	if !m.selectScopedIssue("leaf") {
 		t.Fatal("missing leaf")
 	}
-	m = navigate(m, "w")
 	m.collapsed = map[string]map[string]bool{"": {"root": true, "mid": true, "outside": true}}
+	m = navigate(m, "w")
 	m.detailsScroll = 3
 	m = navigate(m, "P")
 	assertFilterIDs(t, m.rows, "root", "deferred", "doing", "mid", "leaf")

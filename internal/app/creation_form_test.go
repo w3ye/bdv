@@ -223,17 +223,24 @@ func TestCreationSubmitPendingAndReconcileFocus(t *testing.T) {
 			}
 			updated, _ = m.Update(loadedMsg{issues: l.issues, generation: m.watchGeneration})
 			m = updated.(model)
-			if m.creationOpen || m.selectedID() != l.id || m.detailsScroll != 0 || m.searchQuery != "existing search" || m.width != 72 || l.writes != 1 {
+			wantSelected := l.id
+			if tc.parent == "other" || tc.marked {
+				wantSelected = "parent"
+				if !strings.Contains(m.feedback, l.id) || !strings.Contains(m.feedback, "outside the current view") {
+					t.Fatal("excluded creation did not report its saved ID")
+				}
+			}
+			if m.creationOpen || m.selectedID() != wantSelected || m.detailsScroll != 0 || m.searchQuery != "existing search" || m.width != 72 || l.writes != 1 {
 				t.Fatalf("created issue not selected without disturbing unrelated view state: %+v", m)
 			}
-			if !m.focusActive() != (tc.parent == "other" || tc.marked) {
+			if !m.focusActive() {
 				t.Fatalf("wrong focus after creating %s under %s: %q", l.id, tc.parent, m.focusRootID)
 			}
 			if tc.marked {
 				assertMarked(t, m, "parent")
 			}
 			updated, _ = m.Update(loadedMsg{issues: []beads.Issue{{ID: "parent"}}, generation: oldGeneration})
-			if updated.(model).selectedID() != l.id {
+			if updated.(model).selectedID() != wantSelected {
 				t.Fatal("late watcher hid selected issue")
 			}
 		})

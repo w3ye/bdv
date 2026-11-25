@@ -410,10 +410,10 @@ func TestCollapsedFocusedSearchWatchAndParentReveal(t *testing.T) {
 		{ID: "c", Parent: "b", Title: "needle"}, {ID: "d", Parent: "b"},
 		{ID: "e", Parent: "d", Title: "needle"}, {ID: "x", Parent: "a", Title: "needle outside"},
 	})
-	m = navigate(m, "j") // b
+	m = navigate(m, "j")                                      // b
+	m.collapsed = map[string]map[string]bool{"": {"a": true}} // saved List keeps its own collapse state
 	m = navigate(m, "w")
-	m.collapsed = map[string]map[string]bool{"": {"a": true}} // preserve unrelated full scope while focused
-	m = navigate(m, "z")                                      // b collapsed only in focused scope
+	m = navigate(m, "z") // b collapsed only in focused scope
 	m = navigate(m, "/")
 	for _, key := range "outside" {
 		m = navigate(m, string(key))
@@ -526,8 +526,8 @@ func TestCollapsedParentJumpAndCreatedIssueReveal(t *testing.T) {
 	})
 	m = navigate(m, "G") // c
 	m = navigate(m, "k") // b
-	m = navigate(m, "w") // focus b while full tree is expanded
 	m.collapsed = map[string]map[string]bool{"": {"g": true, "d": true}}
+	m = navigate(m, "w") // focus b; save dormant List collapse choices
 	m = navigate(m, "@") // a is hidden by collapsed grandparent g in full scope
 	if m.focusRootID != "" || m.selectedID() != "a" || m.isCollapsed("g") || !m.isCollapsed("d") {
 		t.Fatalf("parent jump failed to reveal ancestor path: selected=%q collapsed=%v", m.selectedID(), m.collapsed[""])

@@ -40,8 +40,11 @@ func TestMetadataLinesDirectionAndAvailableFields(t *testing.T) {
 	}
 	shown := beads.Issue{
 		ID: "task", StartedAt: started,
-		Dependencies: []beads.Edge{{IssueID: "task", DependsOnID: "stub", Type: "blocks", RelatedIssue: &beads.Issue{ID: "stub", Title: "Outside list", Status: "deferred"}}},
-		Dependents:   []beads.Edge{{IssueID: "unlisted", DependsOnID: "task", Type: "blocks", RelatedIssue: &beads.Issue{ID: "unlisted", Title: "Stub dependent"}}},
+		Dependencies: append(append([]beads.Edge{}, selected.Dependencies...), beads.Edge{IssueID: "task", DependsOnID: "stub", Type: "blocks", RelatedIssue: &beads.Issue{ID: "stub", Title: "Outside list", Status: "deferred"}}),
+		Dependents: []beads.Edge{
+			{IssueID: "dependent", DependsOnID: "task", Type: "blocks"},
+			{IssueID: "unlisted", DependsOnID: "task", Type: "blocks", RelatedIssue: &beads.Issue{ID: "unlisted", Title: "Stub dependent"}},
+		},
 	}
 	want := []string{
 		"Parent: epic · Roadmap (open)",
@@ -67,7 +70,7 @@ func TestMetadataLinesSparseListAndShow(t *testing.T) {
 		{IssueID: "child", DependsOnID: "missing-prerequisite", Type: "blocks"},
 	}}
 	want := []string{
-		"Parent: lost-parent", "Depends on:", "  missing-prerequisite", "Blocks:", "  None",
+		"Parent: None", "Depends on:", "  missing-prerequisite", "Blocks:", "  None",
 		"Labels: Not available", "Created: Not available", "Started: Not available",
 		"Updated: 2026-10-03T03:03:03+03:00", "Created by: Not available",
 	}
@@ -81,6 +84,52 @@ func TestMetadataLinesSparseListAndShow(t *testing.T) {
 	}
 	if got := metadataLines(selected, nil, &shown); !reflect.DeepEqual(got, want) {
 		t.Fatalf("unrelated Show must not leak into selected issue: %#v", got)
+	}
+}
+
+func TestMetadataLinesFreshRelationshipsReplaceCachedSnapshot(t *testing.T) {
+	selected := beads.Issue{ID: "task", Parent: "old-parent", Dependencies: []beads.Edge{
+		{IssueID: "task", DependsOnID: "old-parent", Type: "parent-child"},
+		{IssueID: "task", DependsOnID: "old-gate", Type: "blocks"},
+	}, Dependents: []beads.Edge{{IssueID: "old-consumer", DependsOnID: "task", Type: "blocks"}}}
+	all := []beads.Issue{selected,
+		{ID: "old-consumer", Dependencies: selected.Dependents},
+		{ID: "new-parent", Title: "Cached parent", Status: "open"},
+		{ID: "new-gate", Title: "Cached gate", Status: "open"},
+		{ID: "new-consumer", Title: "Consumer fallback", Status: "open"},
+	}
+	for _, tc := range []struct {
+		name  string
+		shown beads.Issue
+		want  []string
+	}{
+		{
+			name:  "omitted empty arrays from bd show",
+			shown: beads.Issue{ID: "task"},
+			want:  []string{"Parent: None", "Depends on:", "  None", "Blocks:", "  None"},
+		},
+		{
+			name:  "explicit empty arrays",
+			shown: beads.Issue{ID: "task", Dependencies: []beads.Edge{}, Dependents: []beads.Edge{}},
+			want:  []string{"Parent: None", "Depends on:", "  None", "Blocks:", "  None"},
+		},
+		{
+			name: "replacement relations and fresh related fields",
+			shown: beads.Issue{ID: "task", Dependencies: []beads.Edge{
+				{IssueID: "task", DependsOnID: "new-parent", Type: "parent-child", RelatedIssue: &beads.Issue{ID: "new-parent", Title: "Fresh parent", Status: "closed"}},
+				{IssueID: "task", DependsOnID: "new-gate", Type: "blocks", RelatedIssue: &beads.Issue{ID: "new-gate", Title: "Fresh gate", Status: "closed"}},
+			}, Dependents: []beads.Edge{
+				{IssueID: "new-consumer", DependsOnID: "task", Type: "blocks", RelatedIssue: &beads.Issue{ID: "new-consumer", Status: "blocked"}},
+			}},
+			want: []string{"Parent: new-parent · Fresh parent (closed)", "Depends on:", "  new-gate · Fresh gate (closed)", "Blocks:", "  new-consumer · Consumer fallback (blocked)"},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := metadataLines(selected, all, &tc.shown)
+			if !reflect.DeepEqual(got[:5], tc.want) {
+				t.Fatalf("fresh relationships mismatch\ngot: %#v\nwant: %#v", got, tc.want)
+			}
+		})
 	}
 }
 
