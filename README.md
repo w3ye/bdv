@@ -41,6 +41,30 @@ The left **Issues** panel initially shows the complete trees of issues whose hig
 
 Parent rows show `▾` when expanded and `▸` when collapsed; leaves show no branch marker. Collapsing hides only descendants of matching branches, not the selected parent or any issues in `bd`. Press `z` again to expand; nested collapsed branches retain their own state. Collapse state is independent for the full tree, each focused root, and each marked-focus snapshot. Search runs in the current filtered/focused scope (including collapsed descendants). Searching a collapsed match or restoring a selected issue after refresh reveals only its ancestor path; unrelated branches stay collapsed. `@` can reveal a hidden real parent by switching to the `all` view with feedback; ordinary search/navigation never does so. A leaf does nothing and shows a short footer message.
 
+### Dependency order
+
+Press **`o`** in normal browsing to toggle between the default hierarchy and
+**Dependency** order. Dependency order flattens every issue in the current
+filter, focus or revealed-tree scope, including collapsed descendants. Explicit
+`blocks` prerequisites come before their consumers, even across epics; parent
+relationships do not imply blocking. Available issues use the same priority,
+creation-date and ID tie-breakers as hierarchy siblings.
+
+Rows show nearest-epic membership and direct prerequisite IDs. Prerequisites
+outside the current scope or missing from the loaded data remain listed with
+those labels; they do not pull extra issues into the scope. Cycles are marked
+`cycle`, and downstream issues are marked `waiting on cycle`. These notices
+describe the scoped graph, not a readiness guarantee. Full context wraps in
+the scrollable Details panel when a row is clipped.
+
+Search and navigation follow the flat order. Collapse is inactive in dependency
+mode; switching back restores saved hierarchy collapse choices, selecting a
+visible ancestor if necessary. Tree reveal in dependency mode does not erase
+those choices. Each List/Focused workspace retains its own ordering mode across
+Tab switches and refreshes. Ordering is session-local and never writes to `bd`.
+Search, dialogs and chords still own their keys: `f o` filters open trees and
+`c o` sets open status rather than toggling order.
+
 ### Marking and focusing multiple issues
 
 Ephemeral issues (wisps) are intentionally excluded from the loaded issue list, including the `all` filter.

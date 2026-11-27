@@ -110,6 +110,9 @@ func (m model) renderPanels() string {
 	if m.focusedView {
 		heading = "Focused"
 	}
+	if m.dependencyView {
+		heading += " · Dependency"
+	}
 	if len(m.markedIDs) > 0 {
 		heading += fmt.Sprintf(" · %d marked", len(m.markedIDs))
 	}
@@ -359,6 +362,9 @@ func (m model) issueLines(height, width int) []string {
 		}
 		text := prefix + highlightedField(id, query, sensitive, lipgloss.Color("#E2E8F0")) + " " +
 			highlightedField(title, query, sensitive, color)
+		if m.dependencyView {
+			text += " · " + m.dependencyContexts[row.Issue.ID]
+		}
 		text = fit(text, width)
 		if i == m.selected {
 			text = lipgloss.NewStyle().Background(lipgloss.Color("#334155")).Bold(true).Render(text)
@@ -372,9 +378,10 @@ func (m model) issueLines(height, width int) []string {
 // Views do not parse Markdown again. Keying on the complete source also handles
 // reloads which retain an ID but change its description or metadata.
 type detailRenderCache struct {
-	issue beads.Issue
-	width int
-	lines []string
+	dependencyContext string
+	issue             beads.Issue
+	width             int
+	lines             []string
 }
 
 // detailContent exposes the entire wrapped document before viewport clipping;
@@ -390,7 +397,9 @@ func (m model) detailContent(width int) []string {
 	if issue == nil {
 		return []string{"Select an issue to view details."}
 	}
+	dependencyContext := m.dependencyContexts[issue.ID]
 	if cache := m.detailsCache; cache != nil && cache.lines != nil && cache.width == width &&
+		cache.dependencyContext == dependencyContext &&
 		cache.issue.ID == issue.ID && cache.issue.Title == issue.Title &&
 		cache.issue.Description == issue.Description && cache.issue.Status == issue.Status &&
 		cache.issue.IssueType == issue.IssueType && slices.Equal(cache.issue.Labels, issue.Labels) && samePriority(cache.issue.Priority, issue.Priority) {
@@ -406,6 +415,9 @@ func (m model) detailContent(width int) []string {
 	lines := strings.Split(ansi.Wrap(printable(issue.ID)+" · "+printable(issue.Title), max(1, width), " "), "\n")
 	lines = append(lines, strings.Split(ansi.Wrap("Type: "+typeName+" · Status: "+status+" · Priority: "+priority(*issue), max(1, width), " "), "\n")...)
 	lines = append(lines, strings.Split(ansi.Wrap("Labels: "+labelDisplay(issue.Labels), max(1, width), " "), "\n")...)
+	if dependencyContext != "" {
+		lines = append(lines, strings.Split(ansi.Wrap("Dependency · "+dependencyContext, max(1, width), " "), "\n")...)
+	}
 	lines = append(lines, "")
 	description := safeMarkdown(issue.Description)
 	if strings.TrimSpace(description) == "" {
@@ -432,7 +444,7 @@ func (m model) detailContent(width int) []string {
 		}
 	}
 	if cache := m.detailsCache; cache != nil {
-		*cache = detailRenderCache{issue: *issue, width: width, lines: lines}
+		*cache = detailRenderCache{issue: *issue, width: width, lines: lines, dependencyContext: dependencyContext}
 	}
 	return lines
 }

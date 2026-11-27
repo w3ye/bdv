@@ -5,6 +5,7 @@ import "maps"
 // viewState contains only browsing context. Source data, marks, pending writes,
 // watch generations and transient input owners always belong to the session.
 type viewState struct {
+	dependencyView                            bool
 	filter                                    issueFilter
 	focusRootID, focusSnapshotKey, treeRootID string
 	focusIDs                                  map[string]bool
@@ -29,7 +30,8 @@ func cloneCollapse(source map[string]map[string]bool) map[string]map[string]bool
 
 func (m model) captureView() *viewState {
 	s := &viewState{
-		filter: m.filter, focusRootID: m.focusRootID, focusIDs: maps.Clone(m.focusIDs),
+		dependencyView: m.dependencyView,
+		filter:         m.filter, focusRootID: m.focusRootID, focusIDs: maps.Clone(m.focusIDs),
 		focusSnapshotKey: m.focusSnapshotKey, treeRootID: m.treeRootID,
 		collapsed: cloneCollapse(m.collapsed), snapshotCollapsed: cloneCollapse(m.snapshotCollapsed),
 		selectedID: m.selectedID(), scroll: m.scroll, detailsScroll: m.detailsScroll,
@@ -47,6 +49,7 @@ func (m *model) restoreView(s *viewState) {
 
 func (m *model) restoreViewSelecting(s *viewState, selectedID string) {
 	m.restoreSearchBranches()
+	m.dependencyView = s.dependencyView
 	m.filter, m.focusRootID, m.focusSnapshotKey, m.treeRootID = s.filter, s.focusRootID, s.focusSnapshotKey, s.treeRootID
 	m.focusIDs = maps.Clone(s.focusIDs)
 	m.collapsed, m.snapshotCollapsed = cloneCollapse(s.collapsed), cloneCollapse(s.snapshotCollapsed)
@@ -59,14 +62,14 @@ func (m *model) restoreViewSelecting(s *viewState, selectedID string) {
 	}
 	m.revealIssue(selectedID)
 	m.selected, m.detailsScroll = 0, 0
-	if row := visibleTreeIndex(m.scopeRows, m.rows, selectedID); row >= 0 {
+	if row := m.visibleIndex(selectedID); row >= 0 {
 		m.selected = row
 		if m.selectedID() == s.selectedID {
 			m.detailsScroll = s.detailsScroll
 		}
 	}
 	m.scroll = s.scroll
-	if top := visibleTreeIndex(m.scopeRows, m.rows, s.topID); top >= 0 {
+	if top := m.visibleIndex(s.topID); top >= 0 {
 		m.scroll = top
 	}
 	m.ensureSelectedVisible()
